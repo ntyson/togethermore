@@ -1,5 +1,12 @@
 {
   "cleanUrls": false,
+  "directoryListing": false,
+  "rewrites": [
+    {
+      "source": "/",
+      "destination": "/index.html"
+    }
+  ],
   "headers": [
     {
       "source": "**/*.@(webp|png|svg|mp4)",
