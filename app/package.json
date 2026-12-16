@@ -5,7 +5,7 @@
   "description": "TogetherMore demo: capture a face and voice, then hold a live conversation with the AI version",
   "type": "module",
   "scripts": {
-    "build": "esbuild client/talk.js client/auth.js client/admin.js --bundle --splitting --format=esm --target=es2022 --minify --outdir=public/build --chunk-names=chunks/[name]-[hash]",
+    "build": "esbuild client/talk.js client/auth.js client/admin.js client/calllog.js --bundle --splitting --format=esm --target=es2022 --minify --outdir=public/build --chunk-names=chunks/[name]-[hash]",
     "prestart": "npm run build",
     "start": "node server.js",
     "dev": "npm run build && node --watch server.js"

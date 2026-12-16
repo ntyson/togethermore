@@ -72,10 +72,12 @@ integration. There is no Railway CLI or token in our dev sessions, so deploys on
     │   ├── db.js         Postgres (DATABASE_URL): schema, JSON-document tables, row-locked patch(); file fallback for local dev
     │   ├── import-files.js  one-time import of the old DATA_DIR files into Postgres at startup
     │   ├── store.js      AI versions, photos, training videos (chunked in Postgres, with Range support)
-    │   └── usage.js      spend meter: every paid call logged (usage_events table), rates, live provider balances
+    │   ├── usage.js      spend meter: every paid call logged (usage_events table), rates, live provider balances
+    │   └── calllog.js    per-call logs (calls + call_events tables): browser and server steps of every call, kept 30 days
     ├── client/           browser sources, bundled by esbuild into public/build/
     │   ├── auth.js       loads Clerk, adds the session token to /api calls, account menu; every page calls startAuth()
-    │   ├── admin.js      admin dashboard: users (block, delete), all AI versions and assets, owners, retries, Spending tab
+    │   ├── admin.js      admin dashboard: users (block, delete), all AI versions and assets, owners, retries, Spending and Calls tabs
+    │   ├── calllog.js    one call's log, /admin/calls/:callId (timeline, copy as text, download JSON)
     │   └── talk.js       call page (renderers: tavus / anam / simli / voice)
     └── public/           home (index.html), sign-in (auth.html), admin.html, create wizard (create.html/js),
                           call page (talk.html), profile (person.html/js), training session (train.html/js),
@@ -204,7 +206,13 @@ when it stops the old container on each deploy. Through npm, that showed up as a
   until set to the real plan rates). It also shows live balances: ElevenLabs credits (the key needs the user-read
   permission), Anam minutes from its sessions API, and the real Anthropic bill if `ANTHROPIC_ADMIN_KEY` is set. Tavus
   has no billing API. Metered numbers are estimates; invoices are the real bill.
-- **Debugging a call:** open `/api/clones/<id>/selftest` on the demo. It runs voice → speech-to-text → Claude on their own and
+- **Debugging a call: start with its call log** (/admin → Calls → Open log, or "Copy as text" to paste into chat). Every call
+  records, in order: mic opened (device, settings), mic level every 5 s vs the speech threshold, voice detection (speech
+  started, sent, or ignored as too short), the face session and SDK events (Anam/Tavus/Simli connect, close, errors),
+  each turn on the browser and the server (what speech-to-text heard, Claude's reply, timings per step, errors and
+  timeouts), mute/interrupt, page hidden, page errors and the end. Logs hold transcripts but never audio; kept 30 days.
+  Turns time out after 45 s on the server and 60 s of silence in the browser, so nothing hangs silently.
+- **Self-test:** open `/api/clones/<id>/selftest` on the demo. It runs voice → speech-to-text → Claude on their own and
   prints which step fails and why. The call page also shows the reason in small print when a turn isn't understood.
 - **HD face failed** (e.g. Tavus billing)? The call page shows **Retry HD face**. It reuses the kept training video, or asks
   for it again if it was already deleted. Videos are kept for 7 days.

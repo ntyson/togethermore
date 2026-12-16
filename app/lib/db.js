@@ -74,6 +74,14 @@ export async function connect(url) {
   const pool = new pg.Pool({
     connectionString: url,
     max: Number(process.env.PG_POOL_MAX) || 10,
+    // Never wait forever: a dropped connection (e.g. the database restarted) must fail fast, not
+    // leave every page loading. Dead idle connections are noticed by TCP keepalive and replaced.
+    connectionTimeoutMillis: 10_000,
+    idleTimeoutMillis: 30_000,
+    keepAlive: true,
+    keepAliveInitialDelayMillis: 10_000,
+    query_timeout: 20_000,
+    statement_timeout: 20_000,
     // Railway's private network (*.railway.internal) needs no TLS; its public proxy URL does.
     ssl: needsTls(url) ? { rejectUnauthorized: false } : undefined,
   });
@@ -90,6 +98,17 @@ function needsTls(url) {
     return !(host === "localhost" || host === "127.0.0.1" || host.endsWith(".railway.internal"));
   } catch {
     return false;
+  }
+}
+
+// For /healthz: can we reach the database right now, and how fast?
+export async function ping(pool) {
+  const t0 = Date.now();
+  try {
+    await pool.query({ text: "select 1", query_timeout: 5000 });
+    return { ok: true, ms: Date.now() - t0, connections: pool.totalCount, idle: pool.idleCount, waiting: pool.waitingCount };
+  } catch (err) {
+    return { ok: false, error: err.message, connections: pool.totalCount, idle: pool.idleCount, waiting: pool.waitingCount };
   }
 }
 

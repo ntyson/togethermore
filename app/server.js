@@ -15,8 +15,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import Anthropic from "@anthropic-ai/sdk";
 import { Store } from "./lib/store.js";
-import { connect } from "./lib/db.js";
+import { connect, ping } from "./lib/db.js";
 import { importFiles } from "./lib/import-files.js";
+import { CallLogs } from "./lib/calllog.js";
 import * as eleven from "./lib/elevenlabs.js";
 import * as simli from "./lib/simli.js";
 import * as anam from "./lib/anam.js";
@@ -57,6 +58,8 @@ const who = (clone) => ({ clone: clone?.id, owner: clone?.ownerId || null });
 await store.init();
 const people = new People(DATA_DIR, pool);
 await people.init();
+const calls = new CallLogs(DATA_DIR, pool);
+await calls.init();
 if (pool) await importFiles(pool, DATA_DIR, store, { videosInBackground: true });
 const anthropic = new Anthropic();
 const app = express();
@@ -67,13 +70,15 @@ app.set("trust proxy", true);
 // Clerk when its keys are set (see lib/auth.js), otherwise the old shared DEMO_PASSWORD prompt.
 app.use(authMiddleware());
 
-app.get("/healthz", (_req, res) => res.json({ ok: true }));
+// Always 200 (Railway's deploy check only needs the server up); "database" says whether Postgres answers.
+app.get("/healthz", async (_req, res) => res.json({ ok: true, database: pool ? await ping(pool) : "files (no DATABASE_URL)" }));
 app.use(express.json({ limit: "1mb" }));
 app.use(express.static(path.join(here, "public"), { extensions: ["html"] }));
 app.get("/talk/:id", (_req, res) => res.sendFile(path.join(here, "public", "talk.html")));
 app.get(["/people/new", "/people/:pid"], (_req, res) => res.sendFile(path.join(here, "public", "person.html")));
 app.get("/people/:pid/train", (_req, res) => res.sendFile(path.join(here, "public", "train.html")));
 app.get(["/sign-in", "/sign-up"], (_req, res) => res.sendFile(path.join(here, "public", "auth.html")));
+app.get("/admin/calls/:callId", (_req, res) => res.sendFile(path.join(here, "public", "calllog.html")));
 
 // Every /api/clones/:id route: the AI version must exist and belong to the signed-in user (or they're an admin).
 // Runs before uploads are read, so nobody can push files at someone else's AI version.
@@ -336,6 +341,8 @@ app.post("/api/clones/:id/session", async (req, res) => {
   clone = await refreshAll(clone);
   const choice = pickFace(clone, config, req.body?.face);
   const base = { face: choice, available: availableFaces(clone, config) };
+  const callId = req.body?.callId;
+  calls.server(callId, clone, "session.start", { requested: req.body?.face || "best", chosen: choice.kind, available: base.available.map((f) => f.kind) });
   // Face time is metered from here until the call page ends the session (or its heartbeat stops).
   const meter = (mode) => ({ meterId: usage.startCall(mode, who(clone)) });
   try {
@@ -363,10 +370,12 @@ app.post("/api/clones/:id/session", async (req, res) => {
         conv = await tavus.createConversation({ palId, faceId: t.faceId, name: convName });
       }
       activeConversations.set(conv.conversation_id, clone.id);
+      calls.server(callId, clone, "session.ready", { mode: "tavus", conversationId: conv.conversation_id, palId });
       return res.json({ ...base, ...meter("tavus"), mode: "tavus", conversationId: conv.conversation_id, conversationUrl: conv.conversation_url, meetingToken: conv.meeting_token || null });
     }
     if (choice.kind === "anam") {
       const { sessionToken } = await anam.createSessionToken({ avatarId: clone.faces.anam.avatarId });
+      calls.server(callId, clone, "session.ready", { mode: "anam", avatarId: clone.faces.anam.avatarId });
       return res.json({ ...base, ...meter("anam"), mode: "anam", sessionToken });
     }
     if (choice.kind === "simli") {
@@ -378,6 +387,7 @@ app.post("/api/clones/:id/session", async (req, res) => {
     return res.json({ ...base, mode: "voice-only" });
   } catch (err) {
     console.error(`${choice.kind} session failed`, err);
+    calls.server(callId, clone, "session.warning", { face: choice.kind, error: friendlyError(err) });
     res.json({ ...base, mode: "voice-only", warning: `${choice.label} unavailable: ${friendlyError(err)}` });
   }
 });
@@ -452,10 +462,14 @@ async function respond(res, clone, history, audioFile, req, tavusConversationId 
   const mark = (name) => steps.push(`${name} ${Date.now() - t0}ms`);
   // A turn should never hang: give up after TURN_TIMEOUT_MS and say which step was stuck.
   const face = tavusConversationId ? "tavus" : req.body?.face || "browser";
+  const callId = req.body?.callId;
+  const log = (type, data) => calls.server(callId, clone, type, { turn: req.body?.turnId || null, ...data });
+  log("turn.start", { kind: audioFile ? "turn" : "greet", face, audioSeconds: audioFile ? Math.round(wavSeconds(audioFile.buffer) * 100) / 100 : null, historyLength: history.length });
   let timedOut = false;
   const deadline = setTimeout(() => {
     timedOut = true;
     console.error(`turn ${clone.id.slice(0, 8)} timed out (${face}) at ${stage}: ${steps.join(", ") || "no progress"}`);
+    log("turn.timeout", { stage, steps, ms: Date.now() - t0 });
     if (!res.writableEnded) {
       send({ type: "error", error: `No answer after ${TURN_TIMEOUT_MS / 1000} seconds: stuck at ${stage}.` });
       res.end();
@@ -472,12 +486,15 @@ async function respond(res, clone, history, audioFile, req, tavusConversationId 
     if (audioFile) {
       const { text, reason, billed } = await transcribeTurn(audioFile, abort.signal);
       mark("heard");
+      log("turn.heard", { text, ms: Date.now() - t0 });
       if (billed) usage.record("elevenlabs", "stt", wavSeconds(audioFile.buffer), who(clone));
       send({ type: "transcript", text, ms: Date.now() - t0 });
       if (!text || /^[([].*[)\]]$/.test(text)) {
         // Nothing usable was heard (a cough, background noise, a clip too short to transcribe).
         // That's not an error: just keep listening. The reason is shown in small print on the call page.
-        send({ type: "done", empty: true, reason: reason || (text ? `Only heard ${text}` : "Speech-to-text heard no words.") });
+        const why = reason || (text ? `Only heard ${text}` : "Speech-to-text heard no words.");
+        log("turn.empty", { reason: why });
+        send({ type: "done", empty: true, reason: why });
         return res.end();
       }
       messages.push({ role: "user", content: text });
@@ -516,7 +533,10 @@ async function respond(res, clone, history, audioFile, req, tavusConversationId 
 
     for await (const event of stream) {
       if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
-        if (!reply) mark("first words");
+        if (!reply) {
+          mark("first words");
+          log("turn.firstWords", { ms: Date.now() - t0, model: MODEL });
+        }
         reply += event.delta.text;
         send({ type: "text", delta: event.delta.text });
         for (const sentence of splitter.push(event.delta.text)) audioQueue.say(sentence);
@@ -534,6 +554,7 @@ async function respond(res, clone, history, audioFile, req, tavusConversationId 
       if (rest) audioQueue.say(rest);
     }
     mark("reply written");
+    log("turn.reply", { text: reply, stop: final.stop_reason, model: final.model, ms: Date.now() - t0 });
     stage = "the cloned voice (ElevenLabs)";
     await audioQueue.finish();
     mark("voice done");
@@ -545,13 +566,16 @@ async function respond(res, clone, history, audioFile, req, tavusConversationId 
     if (timedOut) return;
     send({ type: "done", reply: reply.trim(), userText: audioFile ? messages[messages.length - 1].content : null });
     console.log(`turn ${clone.id.slice(0, 8)} ok (${face}): ${steps.join(", ")}`);
+    log("turn.done", { steps, ms: Date.now() - t0 });
   } catch (err) {
     if (timedOut) return;
     if (abort.signal.aborted) {
+      log("turn.cancelled", { stage, steps, ms: Date.now() - t0 });
       clearTimeout(deadline);
       return res.end();
     } else {
       console.error(`turn ${clone.id.slice(0, 8)} failed (${face}) at ${stage}: ${steps.join(", ") || "no progress"}`, err);
+      log("turn.error", { stage, steps, error: friendlyError(err), detail: String(err?.message || err).slice(0, 500) });
       send({ type: "error", error: friendlyError(err) });
     }
   }
@@ -840,7 +864,35 @@ await migrateToProfiles();
 
 
 // ---------- Admin dashboard API (ADMIN_EMAILS only) ----------
+// Call log events from the call page (batched, and by sendBeacon when the page closes).
+// Body: { callId, meta?: { face, lovedOneId, lovedOneLabel, userAgent }, events: [{ t, type, ... }] }
+app.post("/api/clones/:id/call-log", async (req, res) => {
+  const { callId, meta, events } = req.body || {};
+  if (!(await calls.ensure(callId, req.clone, meta || {}))) return res.status(400).json({ error: "Bad call id" });
+  await calls.add(callId, Array.isArray(events) ? events.slice(0, 500) : [], "browser");
+  res.json({ ok: true });
+});
+
 app.use("/api/admin", requireAdmin);
+
+// Call logs, newest first. ?clone=<id> for one AI version.
+app.get("/api/admin/calls", async (req, res) => {
+  const list = await calls.list({ cloneId: req.query.clone || null, limit: Math.min(500, Number(req.query.limit) || 200) });
+  const clones = new Map((await store.list()).map((c) => [c.id, c]));
+  res.json({
+    keepDays: 30,
+    calls: list.map((c) => {
+      const clone = clones.get(c.cloneId);
+      return { ...c, cloneName: clone?.name || c.info?.cloneName || "(deleted)", ownerEmail: clone?.ownerEmail || null };
+    }),
+  });
+});
+app.get("/api/admin/calls/:callId", async (req, res) => {
+  const call = await calls.get(req.params.callId);
+  if (!call) return res.status(404).json({ error: "Call not found." });
+  const clone = await store.get(call.cloneId);
+  res.json({ ...call, cloneName: clone?.name || call.info?.cloneName || "(deleted)", ownerEmail: clone?.ownerEmail || null });
+});
 
 // Everything the dashboard shows: users, every AI version and its assets, and totals.
 // Spending: metered usage priced with editable rates, plus live account status from each provider.
@@ -1218,6 +1270,7 @@ const sweep = () => sweepOldVideos(store).catch((err) => console.warn("video swe
 setTimeout(sweep, 10_000);
 setInterval(sweep, 3600 * 1000).unref();
 setInterval(() => usage.sweepCalls(), 60 * 1000).unref();
+setInterval(() => calls.sweep().catch((err) => console.warn("call log sweep failed", err.message)), 3600 * 1000).unref();
 
 const server = app.listen(PORT, "0.0.0.0", () => {
   console.log(`TogetherMore clone demo on http://localhost:${PORT}`);
