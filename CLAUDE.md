@@ -184,6 +184,10 @@ when it stops the old container on each deploy. Through npm, that showed up as a
   each turn on the browser and the server (what speech-to-text heard, Claude's reply, timings per step, errors and
   timeouts), mute/interrupt, page hidden, page errors and the end. Logs hold transcripts but never audio; kept 30 days.
   Turns time out after 45 s on the server and 60 s of silence in the browser, so nothing hangs silently.
+- **Voice detection** (`app/public/shared/recorder.js`, `VoiceDetector`): speech is anything ~3× above the room's noise
+  floor (learned while listening; it only rises while listening, so the AI's own voice through the speakers isn't learned),
+  smoothed over ~40 ms with a leaky start counter so syllable gaps don't reset it; 0.5 s of pre-roll; short answers
+  ("yes") count. Each `vad.utterance` / `vad.discarded` log event shows the threshold and noise floor used.
 - **Self-test:** open `/api/clones/<id>/selftest` on the demo. It runs voice → speech-to-text → Claude on their own and
   prints which step fails and why. The call page also shows the reason in small print when a turn isn't understood.
 - **HD face failed** (e.g. Tavus billing)? The call page shows **Retry HD face**. It reuses the kept training video, or asks
