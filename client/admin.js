@@ -59,8 +59,9 @@ async function loadOverview() {
   panel.innerHTML = `
     <div class="stats">
       <div class="stat"><span>Waitlist</span><strong>${s.database ? s.waitlist.toLocaleString() : "–"}</strong><small>${s.database ? `${s.waitlist_7d} in the last 7 days` : "no database"}</small></div>
-      <div class="stat"><span>Beta members</span><strong>${s.database ? s.members.toLocaleString() : "–"}</strong><small>paying now</small></div>
-      <div class="stat"><span>Monthly revenue</span><strong>${s.database ? money(s.mrr_cents) : "–"}</strong><small>from current members</small></div>
+      <div class="stat"><span>Beta members</span><strong>${s.database ? s.members.toLocaleString() : "–"}</strong><small>paid their first month</small></div>
+      <div class="stat"><span>Waiting for activation</span><strong>${s.database ? s.awaiting.toLocaleString() : "–"}</strong><small>${s.awaiting ? `<a href="#members" data-goto="members">activate in Members</a>` : "nobody waiting"}</small></div>
+      <div class="stat"><span>Monthly revenue</span><strong>${s.database ? money(s.mrr_cents) : "–"}</strong><small>from activated members</small></div>
       <div class="stat"><span>Open checkouts</span><strong>${s.database ? s.checkouts_open : "–"}</strong><small>started, not paid (24 h)</small></div>
     </div>
     <h3>Setup</h3>
@@ -70,6 +71,7 @@ async function loadOverview() {
       ${check(st.webhook, "Stripe webhook secret set", "Add STRIPE_WEBHOOK_SECRET, so cancellations and failed payments update here")}
     </ul>
     <p class="muted">Today's beta terms: ${escapeHtml(set.data.terms?.terms || "")}</p>`;
+  $("[data-goto]", panel)?.addEventListener("click", (e) => { e.preventDefault(); openTab("members"); });
 }
 
 const PRICE_FIELDS = [
@@ -134,17 +136,29 @@ function read(form) {
 function terms(s) {
   if (![s.betaPriceCents, s.lockedPriceCents, s.regularPriceCents, s.lockMonths].every(Number.isFinite)) return "…";
   const [first, locked, regular] = [money(s.betaPriceCents), money(s.lockedPriceCents), money(s.regularPriceCents)];
-  if (s.lockMonths === 0) return `${first} today, then ${locked} a month for as long as you stay a member. Cancel any time.`;
+  const start = `${first} today for your first month, which starts when we activate your beta account.`;
   const rest = s.lockMonths - 1;
-  return rest > 0 ? `${first} today, then ${locked} a month for the next ${rest} ${rest === 1 ? "month" : "months"}, then ${regular} a month. Cancel any time.` : `${first} today, then ${regular} a month. Cancel any time.`;
+  const after = s.lockMonths === 0 ? `After that, ${locked} a month for as long as you stay a member.`
+    : rest > 0 ? `After that, ${locked} a month for ${rest} more ${rest === 1 ? "month" : "months"}, then ${regular} a month.`
+    : `After that, ${regular} a month.`;
+  return `${start} ${after} Cancel any time.`;
 }
+
+const STATUS = {
+  awaiting_activation: "paid, waiting for activation", activating: "activating…", trialing: "active (prepaid first month)",
+  active: "active", past_due: "payment failed", unpaid: "unpaid", canceled: "canceled", refunded: "refunded", paused: "paused",
+};
+const statusLabel = (v, r) => (STATUS[v] || v) + (r.cancel_at_period_end ? " (ending)" : "");
 
 const TABLES = {
   waitlist: {
     cols: [["created_at", "Joined", date], ["name", "Name"], ["email", "Email"], ["care_name", "For"], ["care_age", "Age"], ["help", "Help"], ["status", "Status"], ["source", "Button"], ["utm_source", "utm_source"], ["utm_campaign", "utm_campaign"]],
   },
   members: {
-    cols: [["paid_at", "Paid", date], ["name", "Name"], ["email", "Email"], ["status", "Status", (v, r) => v + (r.cancel_at_period_end ? " (ending)" : "")], ["locked_cents", "Price", money], ["lock_ends_at", "Lock ends", (v) => (v ? date(v) : "never")], ["user_id", "Account", (v) => (v ? "linked" : "not yet")]],
+    cols: [["paid_at", "Paid", date], ["name", "Name"], ["email", "Email"], ["status", "Status", statusLabel], ["locked_cents", "Price", money],
+      ["activated_at", "Activated", (v, r) => (v ? escapeHtml(date(v)) : r.status === "awaiting_activation" ? `<button class="btn btn--brand btn--sm" data-activate="${escapeHtml(r.id)}">Activate</button>` : ""), true],
+      ["lock_ends_at", "Lock ends", (v, r) => (v ? date(v) : r.lock_months === 0 ? "never" : r.activated_at ? "" : `${r.lock_months} ${r.lock_months === 1 ? "month" : "months"} after activation`)],
+      ["user_id", "Account", (v) => (v ? "linked" : "not yet")]],
   },
 };
 
@@ -158,7 +172,27 @@ async function loadTable(name) {
     <div class="table-head"><span>${data.rows.length.toLocaleString()} ${data.rows.length === 1 ? "row" : "rows"}${data.rows.length >= 200 ? " (newest 200)" : ""}</span>
       <button class="btn btn--ghost btn--sm" data-csv>Download CSV</button></div>
     <div class="table-wrap"><table><thead><tr>${cols.map((c) => `<th>${c[1]}</th>`).join("")}</tr></thead>
-    <tbody>${data.rows.map((r) => `<tr>${cols.map(([k, , f]) => `<td>${escapeHtml(f ? f(r[k], r) : r[k] ?? "")}</td>`).join("")}</tr>`).join("") || `<tr><td colspan="${cols.length}" class="muted">Nobody yet.</td></tr>`}</tbody></table></div>`;
+    <tbody>${data.rows.map((r) => `<tr>${cols.map(([k, , f, html]) => `<td>${html ? f(r[k], r) : escapeHtml(f ? f(r[k], r) : r[k] ?? "")}</td>`).join("")}</tr>`).join("") || `<tr><td colspan="${cols.length}" class="muted">Nobody yet.</td></tr>`}</tbody></table></div>
+    <p class="muted table-note" data-note role="status"></p>`;
+  for (const btn of panel.querySelectorAll("[data-activate]")) {
+    btn.addEventListener("click", async () => {
+      const r = data.rows.find((x) => String(x.id) === btn.dataset.activate);
+      const months = r.lock_months === 0 ? "for as long as they stay" : r.lock_months > 1 ? `for ${r.lock_months - 1} more months, then ${money(r.regular_cents)}/mo` : "";
+      const nextPrice = r.lock_months === 1 ? money(r.regular_cents) : money(r.locked_cents);
+      if (!confirm(`Activate the beta for ${r.name || r.email}?\n\nTheir first month (already paid) starts today. Monthly billing of ${nextPrice}/mo starts in one month${months ? `, ${months}` : ""}.`)) return;
+      btn.disabled = true;
+      btn.textContent = "Activating…";
+      const res = await api(`/api/admin/members/${encodeURIComponent(r.id)}/activate`, { method: "POST" });
+      if (!res.ok) {
+        btn.disabled = false;
+        btn.textContent = "Activate";
+        $("[data-note]", panel).textContent = res.data.error || "Couldn't activate. Please try again.";
+        return;
+      }
+      await loadTable(name);
+      $("[data-note]", panel).textContent = `${r.name || r.email} is activated. Their first month started today.`;
+    });
+  }
   $("[data-csv]", panel).addEventListener("click", async () => {
     const res = await api(`/api/admin/${name}?format=csv`, { raw: true });
     if (!res.ok) return;

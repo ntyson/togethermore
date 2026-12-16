@@ -1,7 +1,8 @@
 // /welcome: after paying the first beta month on Stripe (?session_id=…), or to manage a membership later.
 //   1. Confirm the payment (GET /api/beta/session).
 //   2. Create an account (or sign in) with Clerk: the same account the demo app uses.
-//   3. Link the payment to that account (POST /api/beta/link), then send them to set up their companion.
+//   3. Link the payment to that account (POST /api/beta/link). Until an admin activates their beta, the page says
+//      we'll email them; once activated, it sends them to set up their companion and offers Stripe's billing page.
 import { loadClerk, api, escapeHtml } from "./account.js";
 
 const $ = (id) => document.getElementById(id);
@@ -20,7 +21,13 @@ function renderMember(m) {
   $("price").innerHTML = `${escapeHtml(m.terms.locked)}<small>/mo</small>`;
   $("lock").textContent = m.terms.lock[0].toUpperCase() + m.terms.lock.slice(1);
   $("terms").textContent = m.terms.terms;
-  if (m.cancelAtPeriodEnd) $("terms").textContent += " Your membership is set to end at the close of this billing period.";
+  const day = (d) => new Date(d).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
+  $("status").textContent = m.waiting ? "Your first month is paid. It starts when we activate your beta account."
+    : m.activated ? `Your beta started on ${day(m.activatedAt)}.${m.lockEndsAt ? ` Your price is locked until ${day(m.lockEndsAt)}.` : ""}`
+    : "";
+  if (m.cancelAtPeriodEnd) $("status").textContent += " Your membership is set to end at the close of this billing period.";
+  $("ready-waiting").hidden = Boolean(m.activated);
+  $("ready-active").hidden = !m.activated;
 }
 
 async function confirmPayment() {

@@ -179,7 +179,9 @@ when it stops the old container on each deploy. Through npm, that showed up as a
   local Postgres, headless Chromium), not yet with real Stripe or Clerk. Prices live in `/admin` (defaults: $999/mo
   regular, $499 first month, $499/mo locked for 12 months; `lockMonths` 0 = for life). The user said both "locked in for
   life" and "$499 lasts one year", then confirmed one year, so 12 is the default. Price changes apply to new members
-  only. Needs the site variables above, a Stripe webhook to `/api/stripe/webhook` and Stripe's customer portal turned on
+  only. **Only the first month is charged at sign-up** (one-time payment, card saved; status `awaiting_activation`). The
+  other 11 months start when an admin clicks **Activate** in /admin → Members (user, Dec 16): that creates the
+  subscription with a 1-month trial (the prepaid month) and the lock coupon (`billing.mjs` → `activateMember`). Needs the site variables above, a Stripe webhook to `/api/stripe/webhook` and Stripe's customer portal turned on
   (README.md). The demo doesn't read `beta_members` yet (link by `user_id` = the Clerk user id = `owner_id`).
 - **Clerk is live on the site** at front.entersky.org (Railway service "front"; the demo is app.entersky.org). The Clerk
   production instance's primary domain is `entersky.org`, with `app.` and `front.` as allowed subdomains. A production

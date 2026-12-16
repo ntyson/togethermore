@@ -1,7 +1,7 @@
 // /api/admin/*: the site's admin (requireAdmin is applied by the router in start.mjs).
 import { pool, query } from "./db.mjs";
 import { getSettings, validate, saveSettings, describe, DEFAULTS } from "./settings.mjs";
-import { billingStatus } from "./billing.mjs";
+import { billingStatus, activateMember, BILLING, LIVE } from "./billing.mjs";
 import { AUTH_MODE } from "./auth.mjs";
 
 export async function me(req, res) {
@@ -24,19 +24,36 @@ export async function writeSettings(req, res) {
 
 export async function summary(_req, res) {
   if (!pool) return res.json({ database: false });
-  const { rows } = await query(`
-    SELECT
+  const { rows } = await query(
+    `SELECT
       (SELECT count(*)::int FROM waitlist) AS waitlist,
       (SELECT count(*)::int FROM waitlist WHERE created_at > now() - interval '7 days') AS waitlist_7d,
-      (SELECT count(*)::int FROM beta_members WHERE status IN ('active', 'trialing', 'past_due')) AS members,
+      (SELECT count(*)::int FROM beta_members WHERE status = ANY($2::text[])) AS members,
+      (SELECT count(*)::int FROM beta_members WHERE status IN ('awaiting_activation', 'activating')) AS awaiting,
       (SELECT count(*)::int FROM beta_members WHERE status = 'pending' AND created_at > now() - interval '1 day') AS checkouts_open,
       (SELECT COALESCE(sum(CASE WHEN lock_ends_at IS NULL OR lock_ends_at > now() THEN locked_cents ELSE regular_cents END), 0)::bigint
-         FROM beta_members WHERE status IN ('active', 'trialing', 'past_due')) AS mrr_cents`);
+         FROM beta_members WHERE status = ANY($1::text[])) AS mrr_cents`,
+    [BILLING, LIVE],
+  );
   res.json({ database: true, ...rows[0], mrr_cents: Number(rows[0].mrr_cents) });
 }
 
+/** POST /api/admin/members/:id/activate: start a member's beta (their prepaid month now, billing a month later). */
+export async function activate(req, res) {
+  if (!/^\d{1,18}$/.test(req.params.id)) return res.status(404).json({ error: "There's no such member." });
+  try {
+    const m = await activateMember(req.params.id);
+    console.log(`admin: member #${m.id} activated by ${req.user.local ? "local admin" : "an admin"}`);
+    res.json({ member: Object.fromEntries(MEMBER_COLS.map((c) => [c, m[c]])) });
+  } catch (err) {
+    if (err.status) throw err;
+    if (err.type && String(err.type).startsWith("Stripe")) return res.status(502).json({ error: `Stripe said: ${err.message}` });
+    throw err;
+  }
+}
+
 const WAITLIST_COLS = ["id", "created_at", "name", "email", "care_name", "care_age", "help", "status", "source", "utm_source", "utm_medium", "utm_campaign", "referrer", "landing_page", "submissions"];
-const MEMBER_COLS = ["id", "created_at", "paid_at", "name", "email", "status", "cancel_at_period_end", "current_period_end", "first_month_cents", "locked_cents", "regular_cents", "lock_months", "lock_ends_at", "user_id", "stripe_customer_id", "stripe_subscription_id"];
+const MEMBER_COLS = ["id", "created_at", "paid_at", "activated_at", "name", "email", "status", "cancel_at_period_end", "current_period_end", "first_month_cents", "locked_cents", "regular_cents", "lock_months", "lock_ends_at", "user_id", "stripe_customer_id", "stripe_subscription_id"];
 
 export const waitlist = listing("waitlist", WAITLIST_COLS, "");
 export const members = listing("beta_members", MEMBER_COLS, "WHERE status <> 'pending'");

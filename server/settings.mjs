@@ -76,9 +76,6 @@ export function validate(patch, current) {
     else values[k] = ok;
   }
   const next = { ...current, ...values };
-  if (!errors.betaPriceCents && !errors.lockedPriceCents && next.betaPriceCents < next.lockedPriceCents) {
-    errors.betaPriceCents = "The first month can't cost less than the locked monthly price.";
-  }
   if (!errors.regularPriceCents && !errors.lockedPriceCents && next.lockMonths > 0 && next.regularPriceCents < next.lockedPriceCents) {
     errors.regularPriceCents = "The regular price can't be lower than the locked price.";
   }
@@ -109,18 +106,19 @@ export function describe(s) {
   const first = money(s.betaPriceCents);
   const locked = money(s.lockedPriceCents);
   const regular = money(s.regularPriceCents);
-  let lock, terms;
+  const start = `${first} today for your first month, which starts when we activate your beta account.`;
+  let lock, after;
   if (s.lockMonths === 0) {
     lock = "locked in for as long as you stay a member";
-    terms = `${first} today, then ${locked} a month for as long as you stay a member. Cancel any time.`;
+    after = `After that, ${locked} a month for as long as you stay a member.`;
   } else {
     lock = `locked in for ${s.lockMonths} ${s.lockMonths === 1 ? "month" : "months"}`;
     const rest = s.lockMonths - 1;
-    terms = rest > 0
-      ? `${first} today, then ${locked} a month for the next ${rest} ${rest === 1 ? "month" : "months"}, then ${regular} a month. Cancel any time.`
-      : `${first} today, then ${regular} a month. Cancel any time.`;
+    after = rest > 0
+      ? `After that, ${locked} a month for ${rest} more ${rest === 1 ? "month" : "months"}, then ${regular} a month.`
+      : `After that, ${regular} a month.`;
   }
-  return { first, locked, regular, lock, terms };
+  return { first, locked, regular, lock, terms: `${start} ${after} Cancel any time.` };
 }
 
 function cents(v) {

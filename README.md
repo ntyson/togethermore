@@ -149,31 +149,40 @@ Without a database the count is `null` and both stay hidden.
 
 ### How the beta works
 
-Joining the waitlist is free. Right after someone joins, the form offers the **beta**: pay the first month now and the price
-is locked in. Skipping it leaves them on the waitlist, as before.
+Joining the waitlist is free. Right after someone joins, the form offers the **beta**: pay the first month now to save a place
+and lock in the price. Skipping it leaves them on the waitlist, as before.
+
+1. **At sign-up, only the first month is charged** (a one-time Stripe payment; the card is saved for later). The member then
+   waits as *paid, waiting for activation*. Nothing else is charged and their months haven't started.
+2. **You activate them** in `/admin` → Members → **Activate**. Their prepaid first month starts that day. Monthly billing
+   starts one month later: the locked price for the rest of the lock, then the regular price.
 
 - Default prices (all editable in `/admin`): **$999 a month** regular, **$499** first month, **$499 a month locked for
-  12 months** (counting the first). The page and Stripe say exactly that: "$499 today, then $499 a month for the next 11
-  months, then $999 a month. Cancel any time."
+  12 months** (counting the first). The page and Stripe say exactly that: "$499 today for your first month, which starts
+  when we activate your beta account. After that, $499 a month for 11 more months, then $999 a month. Cancel any time."
 - *Months the price is locked* set to **0** means locked for as long as they stay a member.
-- It's a monthly Stripe subscription at the regular price, with a discount for the locked months (a Stripe coupon), so the
-  price goes up by itself when the lock ends. If the first month costs more than the locked price, the difference is a
-  one-time charge on the first invoice. The first month can't cost less than the locked price.
-- **Price changes only apply to new members.** Everyone keeps the terms they paid for (stored on their row).
-- Members cancel any time from **Manage billing or cancel** on `/welcome` (Stripe's customer portal). They keep access to the
-  end of the month they paid for.
+- Activation creates a monthly Stripe subscription. Its first month is a free trial (the month they already paid for). The
+  lock is a discount (a Stripe coupon) for the locked months, so the price goes up by itself when the lock ends.
+- **Price changes only apply to new members.** Everyone keeps the terms they paid for (stored on their row), whenever
+  they're activated.
+- After activation, members cancel any time from **Manage billing or cancel** on `/welcome` (Stripe's customer portal). They
+  keep access to the end of the month they paid for. Before activation there's nothing to cancel in Stripe: the page asks
+  them to email us. To refund a first payment, refund it in the Stripe dashboard; the member then shows as *refunded*.
 - The page shows the beta only when it's open in `/admin` **and** Stripe is set up.
 
 ### What happens after paying
 
 Stripe sends them to `/welcome`, which confirms the payment with Stripe and then asks them to **create their account** (Clerk,
 email prefilled). The payment is linked to that account. A payment is also linked automatically when someone signs in later
-with the same **verified** email. Then the page links to the demo app to set up their companion, and the matching waitlist
-row is marked `beta`.
+with the same **verified** email. Until you activate them, the page says their first month is paid and that we'll email them
+when it starts (send that email yourself for now). Once activated, it shows the start date and when the lock ends, links to
+the demo app to set up their companion, and offers the billing page. The matching waitlist row is marked `beta` at payment.
 
 Paid members are in the **`beta_members` table**: email, `user_id` (their Clerk user id, the same id the demo uses as
-`owner_id`), Stripe ids, `status` (`active`, `past_due`, `canceled`, … or `pending` for a checkout not yet paid), the price
-they locked in, `lock_ends_at` and `current_period_end`. The demo can look up a user's plan by `user_id` (not built yet).
+`owner_id`), Stripe ids, `status` (`pending` for a checkout not yet paid, `awaiting_activation`, then Stripe's subscription
+status: `trialing` during the prepaid month, `active`, `past_due`, `canceled`…; or `refunded`), the prices they locked in,
+`paid_at`, `activated_at`, `lock_ends_at` and `current_period_end`. The demo can look up a user's plan by `user_id` (not
+built yet; it doesn't check activation either).
 
 ### Set it up on Railway (once)
 
@@ -193,7 +202,7 @@ In Stripe:
 
 1. **Developers → Webhooks → Add endpoint**: `https://<site address>/api/stripe/webhook`, with the events
    `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `customer.subscription.created`,
-   `customer.subscription.updated` and `customer.subscription.deleted`. Copy its signing secret into `STRIPE_WEBHOOK_SECRET`.
+   `customer.subscription.updated`, `customer.subscription.deleted` and `charge.refunded`. Copy its signing secret into `STRIPE_WEBHOOK_SECRET`.
 2. **Settings → Billing → Customer portal**: turn it on and allow customers to cancel and update their payment method.
 3. Do a full test with test keys and Stripe's test card `4242 4242 4242 4242`, then switch both keys to live ones.
 
@@ -219,7 +228,8 @@ For people whose verified email is in `ADMIN_EMAILS`:
 - **Pricing & page**: first month, locked monthly price, regular price, months locked, beta open or closed, founding spots,
   when the live count shows, signups from before the database, the demo's address. It previews the exact wording customers
   will see. The page picks up changes within a minute.
-- **Waitlist** and **Members**: the latest 500, with CSV downloads.
+- **Waitlist** and **Members**: the latest entries, with CSV downloads. Members waiting for their beta have an
+  **Activate** button (it asks you to confirm and shows what they'll be billed). The overview shows how many are waiting.
 
 ## Analytics
 

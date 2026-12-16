@@ -42,7 +42,7 @@ CREATE TABLE IF NOT EXISTS beta_members (
   checkout_session_id     TEXT NOT NULL UNIQUE,
   stripe_customer_id      TEXT,
   stripe_subscription_id  TEXT UNIQUE,
-  status                  TEXT NOT NULL DEFAULT 'pending',  -- pending, then Stripe's subscription status
+  status                  TEXT NOT NULL DEFAULT 'pending',  -- pending, awaiting_activation, then Stripe's subscription status
   cancel_at_period_end    BOOLEAN NOT NULL DEFAULT false,
   current_period_end      TIMESTAMPTZ,
   canceled_at             TIMESTAMPTZ,
@@ -53,6 +53,10 @@ CREATE TABLE IF NOT EXISTS beta_members (
   lock_months             INTEGER NOT NULL,  -- 0 = locked for as long as they stay a member
   lock_ends_at            TIMESTAMPTZ
 );
+-- The first month is a one-time payment; the subscription starts when an admin activates the member.
+ALTER TABLE beta_members ADD COLUMN IF NOT EXISTS activated_at TIMESTAMPTZ;
+ALTER TABLE beta_members ADD COLUMN IF NOT EXISTS stripe_payment_intent_id TEXT;
+ALTER TABLE beta_members ADD COLUMN IF NOT EXISTS stripe_payment_method_id TEXT;
 CREATE INDEX IF NOT EXISTS beta_members_user ON beta_members (user_id);
 CREATE INDEX IF NOT EXISTS beta_members_email ON beta_members (email_key);
 
