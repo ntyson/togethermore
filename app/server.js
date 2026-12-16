@@ -15,7 +15,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import Anthropic from "@anthropic-ai/sdk";
 import { Store } from "./lib/store.js";
-import { connect } from "./lib/db.js";
+import { connect, ping } from "./lib/db.js";
 import { importFiles } from "./lib/import-files.js";
 import { CallLogs } from "./lib/calllog.js";
 import * as eleven from "./lib/elevenlabs.js";
@@ -70,7 +70,8 @@ app.set("trust proxy", true);
 // Clerk when its keys are set (see lib/auth.js), otherwise the old shared DEMO_PASSWORD prompt.
 app.use(authMiddleware());
 
-app.get("/healthz", (_req, res) => res.json({ ok: true }));
+// Always 200 (Railway's deploy check only needs the server up); "database" says whether Postgres answers.
+app.get("/healthz", async (_req, res) => res.json({ ok: true, database: pool ? await ping(pool) : "files (no DATABASE_URL)" }));
 app.use(express.json({ limit: "1mb" }));
 app.use(express.static(path.join(here, "public"), { extensions: ["html"] }));
 app.get("/talk/:id", (_req, res) => res.sendFile(path.join(here, "public", "talk.html")));

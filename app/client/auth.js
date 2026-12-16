@@ -62,12 +62,12 @@ function patchRequests() {
 // Loads Clerk (only when the server uses it). Returns the Clerk instance or null.
 export async function loadClerk() {
   if (mode) return clerk;
-  const cfg = await fetch("/api/auth/config").then((r) => r.json());
+  const cfg = await fetch("/api/auth/config", { signal: AbortSignal.timeout(15000) }).then((r) => r.json());
   mode = cfg.mode;
   if (mode !== "clerk") return null;
   const [{ Clerk }, { ClerkUI }, { dark }] = await Promise.all([import("@clerk/clerk-js"), import("@clerk/ui/entry"), import("@clerk/ui/themes")]);
   clerk = new Clerk(cfg.publishableKey);
-  await clerk.load({
+  const loading = clerk.load({
     ui: { ClerkUI },
     signInUrl: "/sign-in",
     signUpUrl: "/sign-up",
@@ -76,6 +76,8 @@ export async function loadClerk() {
       variables: { colorPrimary: "#8a5fd0", colorBackground: "#131317", fontFamily: "Urbanist, system-ui, sans-serif", borderRadius: "12px" },
     },
   });
+  // Don't wait forever if Clerk can't be reached (startAuth then says sign-in couldn't load).
+  await Promise.race([loading, new Promise((_, reject) => setTimeout(() => reject(new Error("Clerk didn't load within 20 seconds")), 20000))]);
   return clerk;
 }
 
@@ -94,7 +96,15 @@ export async function startAuth({ admin = false } = {}) {
     }
     patchRequests();
   }
-  const res = await fetch("/api/me");
+  // If the server doesn't answer, say so (with a retry) instead of leaving the page loading forever.
+  let res;
+  try {
+    res = await fetch("/api/me", { signal: AbortSignal.timeout(30000) });
+  } catch (err) {
+    console.error("Couldn't reach the server", err);
+    showBlocked("The server isn't answering right now. Please wait a moment and refresh the page.");
+    return new Promise(() => {});
+  }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     showBlocked(body.error || "You can't use this page.");
