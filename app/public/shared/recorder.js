@@ -83,8 +83,8 @@ export function startRecording(mic, { targetRate = mic.sampleRate } = {}) {
 
 // Voice-activity detection: calls onUtterance(wavBlob) after the speaker pauses.
 export class VoiceDetector {
-  constructor(mic, { onStart, onUtterance, threshold = 0.018, startMs = 180, silenceMs = 900, maxMs = 20000, preRollMs = 300 } = {}) {
-    Object.assign(this, { mic, onStart, onUtterance, threshold, startMs, silenceMs, maxMs, preRollMs });
+  constructor(mic, { onStart, onUtterance, onDiscard, threshold = 0.018, startMs = 180, minVoicedMs = 450, silenceMs = 900, maxMs = 20000, preRollMs = 300 } = {}) {
+    Object.assign(this, { mic, onStart, onUtterance, onDiscard, threshold, startMs, minVoicedMs, silenceMs, maxMs, preRollMs });
     this.enabled = false;
     this.reset();
     this.off = mic.onFrame((f, rms) => this.frame(f, rms));
@@ -96,6 +96,7 @@ export class VoiceDetector {
     this.loudMs = 0;
     this.quietMs = 0;
     this.spokenMs = 0;
+    this.voicedMs = 0;
   }
   setEnabled(on) {
     if (this.enabled === on) return;
@@ -117,6 +118,7 @@ export class VoiceDetector {
         this.frames = [...this.preRoll];
         this.quietMs = 0;
         this.spokenMs = this.loudMs;
+        this.voicedMs = this.loudMs;
         this.onStart?.();
       }
       return;
@@ -124,7 +126,14 @@ export class VoiceDetector {
     this.frames.push(f);
     this.spokenMs += ms;
     this.quietMs = loud ? 0 : this.quietMs + ms;
+    if (loud) this.voicedMs += ms;
     if (this.quietMs >= this.silenceMs || this.spokenMs >= this.maxMs) {
+      // A short blip (a click, a cough, the speaker's own echo) isn't speech: drop it.
+      if (this.voicedMs < this.minVoicedMs) {
+        this.reset();
+        this.onDiscard?.();
+        return;
+      }
       const wav = encodeWav(concat(this.frames), this.mic.sampleRate, 16000);
       this.reset();
       this.onUtterance?.(wav);

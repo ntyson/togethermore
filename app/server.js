@@ -317,9 +317,11 @@ async function respond(res, clone, history, audioFile, req, tavusConversationId 
     const messages = [...history];
     if (audioFile) {
       const t0 = Date.now();
-      const text = (await eleven.transcribe({ audio: audioFile.buffer, filename: audioFile.originalname || "turn.wav", mimetype: audioFile.mimetype, signal: abort.signal })).trim();
+      const text = await transcribeTurn(audioFile, abort.signal);
       send({ type: "transcript", text, ms: Date.now() - t0 });
-      if (!text || /^\(.*\)$/.test(text)) {
+      if (!text || /^[([].*[)\]]$/.test(text)) {
+        // Nothing usable was heard (a cough, background noise, a clip too short to transcribe).
+        // That's not an error: just keep listening.
         send({ type: "done", empty: true });
         return res.end();
       }
@@ -382,6 +384,30 @@ async function respond(res, clone, history, audioFile, req, tavusConversationId 
     send({ type: "error", error: friendlyError(err) });
   }
   res.end();
+}
+
+// Transcribes one recorded turn. Clips under ~0.4 s of audio are skipped (Scribe rejects them).
+// If Scribe can't process a clip (4xx other than auth/rate limit) we treat it as "nothing heard"
+// rather than failing the call; a 5xx or network error is retried once.
+const MIN_TURN_BYTES = 44 + 16000 * 2 * 0.4; // 16 kHz mono 16-bit WAV
+async function transcribeTurn(audioFile, signal) {
+  if (audioFile.buffer.length < MIN_TURN_BYTES) return "";
+  const args = { audio: audioFile.buffer, filename: audioFile.originalname || "turn.wav", mimetype: audioFile.mimetype, signal };
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return (await eleven.transcribe(args)).trim();
+    } catch (err) {
+      if (signal.aborted) throw err;
+      const status = Number(/\((\d{3})\)/.exec(err.message)?.[1]) || 0;
+      if (status >= 400 && status < 500 && ![401, 403, 429].includes(status)) {
+        console.warn(`transcription skipped (${audioFile.buffer.length} bytes): ${err.message}`);
+        return "";
+      }
+      if (attempt >= 2 || [401, 403].includes(status)) throw err;
+      console.warn(`transcription retry: ${err.message}`);
+      await new Promise((r) => setTimeout(r, 400));
+    }
+  }
 }
 
 // Runs TTS requests concurrently but emits their audio strictly in sentence order.

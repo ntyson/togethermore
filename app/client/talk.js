@@ -322,6 +322,7 @@ async function startCall() {
   vad = new VoiceDetector(mic, {
     onStart: () => setStatus("Listening…", "live"),
     onUtterance: (wav) => runTurn("turn", wav),
+    onDiscard: () => !busy && setStatus(muted ? "Muted" : "Your turn — go ahead and talk", muted ? "" : "ok"),
   });
   levelTimer = setInterval(() => {
     el.level.style.width = `${Math.min(100, mic.level * 900)}%`;
@@ -331,19 +332,24 @@ async function startCall() {
   await runTurn("greet", null);
 }
 
-function listen() {
+function listen(prompt = "Your turn — go ahead and talk") {
   if (!mic || busy) return;
-  const wait = Math.max(0, playbackEndsAt - performance.now()) + 450;
+  // Wait until the AI version has finished speaking so the mic doesn't hear it. Video faces
+  // (Tavus, Anam) play a little behind the audio we send, so give them more margin.
+  const margin = face && face.kind !== "voice" ? 1200 : 450;
+  const wait = Math.max(0, playbackEndsAt - performance.now()) + margin;
   clearTimeout(resumeTimer);
   resumeTimer = setTimeout(() => {
     if (busy || !vad) return;
     vad.setEnabled(!muted);
-    setStatus(muted ? "Muted" : "Your turn — go ahead and talk", muted ? "" : "ok");
+    setStatus(muted ? "Muted" : prompt, muted ? "" : "ok");
   }, wait);
 }
 
 async function runTurn(kind, wav) {
   busy = true;
+  let missed = false;
+  let failed = false;
   vad?.setEnabled(false);
   setStatus(wav ? "Thinking…" : "Connecting…", "warn");
   current = new AbortController();
@@ -391,6 +397,7 @@ async function runTurn(kind, wav) {
         throw new Error(msg.error);
       } else if (msg.type === "done") {
         face?.endTurn();
+        if (msg.empty && wav) missed = true;
         if (!msg.empty) {
           if (userText) history.push({ role: "user", content: userText });
           if (reply.trim()) history.push({ role: "assistant", content: reply.trim() });
@@ -403,6 +410,7 @@ async function runTurn(kind, wav) {
       console.error(err);
       el.notes.textContent = `Problem: ${err.message}`;
       setStatus("Something went wrong — try again", "bad");
+      failed = true;
     }
   } finally {
     current = null;
@@ -410,7 +418,7 @@ async function runTurn(kind, wav) {
     setTimeout(() => {
       if (!busy) el.caption.textContent = "";
     }, Math.max(0, playbackEndsAt - performance.now()) + 1500);
-    listen();
+    listen(failed ? "That didn’t go through — please say it again" : missed ? "Sorry, I didn’t catch that — go ahead" : undefined);
   }
 }
 
