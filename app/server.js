@@ -22,6 +22,7 @@ import * as tavus from "./lib/tavus.js";
 import { initialFaces, startFaceJobs, startTavusJob, canRetryTavus, sweepOldVideos, VIDEO_KEEP_DAYS, refreshFaces, availableFaces, pickFace, faceSummary } from "./lib/faces.js";
 import { buildSystemPrompt } from "./lib/persona.js";
 import { SentenceSplitter } from "./lib/sentences.js";
+import { Usage, elevenLabsAccount, anamAccount, anthropicAccount, clearLiveCache } from "./lib/usage.js";
 import { AUTH_MODE, ADMIN_EMAILS, authMiddleware, requireAdmin, canAccess, clerkClient, getUserProfile, forgetUser, profile } from "./lib/auth.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -43,6 +44,8 @@ const activeConversations = new Map(); // Tavus conversation_id -> clone id
 const MAX_PER_USER = Number(process.env.MAX_AI_VERSIONS_PER_USER) || 3;
 
 const store = new Store(DATA_DIR);
+const usage = new Usage(DATA_DIR);
+const who = (clone) => ({ clone: clone?.id, owner: clone?.ownerId || null });
 await store.init();
 const anthropic = new Anthropic();
 const app = express();
@@ -166,6 +169,7 @@ app.post(
         filename: voice.originalname || "voice.wav",
         mimetype: voice.mimetype || "audio/wav",
       });
+      usage.record("elevenlabs", "voice", 1, { clone: id, owner: req.user.local ? null : req.user.id });
 
       // Tavus needs at least 1080p. Skip it (with a clear reason) rather than burn a training run.
       const w = Number(b.videoWidth) || 0;
@@ -211,6 +215,8 @@ app.post(
       };
       await store.save(clone, photo);
       res.status(201).json(publicClone(clone));
+      if (clone.faces.anam?.status === "creating") usage.record("anam", "avatar", 1, who(clone));
+      if (clone.faces.tavus?.status === "creating") usage.record("tavus", "face", 1, who(clone));
 
       // Build both faces in the background; the talk page polls for progress.
       startFaceJobs({ store, clone, still: photo, videoUrl: video ? `${publicBase(req)}/media/${video.filename}` : null }).catch((err) =>
@@ -259,6 +265,7 @@ app.post("/api/clones/:id/faces/tavus/retry", createUpload.single("video"), asyn
     });
     used = true;
     res.json(publicClone(updated));
+    usage.record("tavus", "face", 1, who(updated));
     startTavusJob({ store, id: clone.id, label: `${clone.name}-${clone.id.slice(0, 8)}`, videoUrl: `${publicBase(req)}/media/${name}` }).catch((err) =>
       console.error("tavus retry failed", err),
     );
@@ -296,6 +303,8 @@ app.post("/api/clones/:id/session", async (req, res) => {
   clone = await refreshAll(clone);
   const choice = pickFace(clone, config, req.body?.face);
   const base = { face: choice, available: availableFaces(clone, config) };
+  // Face time is metered from here until the call page ends the session (or its heartbeat stops).
+  const meter = (mode) => ({ meterId: usage.startCall(mode, who(clone)) });
   try {
     if (choice.kind === "tavus") {
       const t = clone.faces.tavus;
@@ -308,17 +317,17 @@ app.post("/api/clones/:id/session", async (req, res) => {
       }
       const conv = await tavus.createConversation({ palId, faceId: t.faceId, name: `${clone.name} with ${clone.lovedOneName}` });
       activeConversations.set(conv.conversation_id, clone.id);
-      return res.json({ ...base, mode: "tavus", conversationId: conv.conversation_id, conversationUrl: conv.conversation_url, meetingToken: conv.meeting_token || null });
+      return res.json({ ...base, ...meter("tavus"), mode: "tavus", conversationId: conv.conversation_id, conversationUrl: conv.conversation_url, meetingToken: conv.meeting_token || null });
     }
     if (choice.kind === "anam") {
       const { sessionToken } = await anam.createSessionToken({ avatarId: clone.faces.anam.avatarId });
-      return res.json({ ...base, mode: "anam", sessionToken });
+      return res.json({ ...base, ...meter("anam"), mode: "anam", sessionToken });
     }
     if (choice.kind === "simli") {
       const usingOwnFace = clone.face?.status === "completed" && clone.face.faceId;
       const faceId = usingOwnFace ? clone.face.faceId : clone.standInFaceId;
       const token = await simli.createSessionToken({ faceId });
-      return res.json({ ...base, mode: "simli", session_token: token.session_token, faceId, usingOwnFace: Boolean(usingOwnFace) });
+      return res.json({ ...base, ...meter("simli"), mode: "simli", session_token: token.session_token, faceId, usingOwnFace: Boolean(usingOwnFace) });
     }
     return res.json({ ...base, mode: "voice-only" });
   } catch (err) {
@@ -329,11 +338,19 @@ app.post("/api/clones/:id/session", async (req, res) => {
 
 // End a Tavus conversation (Anam and Simli sessions are closed by the browser SDK).
 app.post("/api/clones/:id/session/end", async (req, res) => {
+  if (req.body?.meterId) usage.endCall(String(req.body.meterId), req.params.id);
   const convId = req.body?.conversationId;
   if (convId && activeConversations.get(convId) === req.params.id) {
     activeConversations.delete(convId);
     await tavus.endConversation(convId).catch((e) => console.warn("end conversation failed", e.message));
   }
+  res.json({ ok: true });
+});
+
+// Heartbeat from the call page every minute while a face is open, so face time is metered even if
+// the tab is closed without ending the call.
+app.post("/api/clones/:id/session/ping", (req, res) => {
+  if (req.body?.meterId) usage.pingCall(String(req.body.meterId), req.params.id);
   res.json({ ok: true });
 });
 
@@ -382,7 +399,8 @@ async function respond(res, clone, history, audioFile, req, tavusConversationId 
     const messages = [...history];
     if (audioFile) {
       const t0 = Date.now();
-      const { text, reason } = await transcribeTurn(audioFile, abort.signal);
+      const { text, reason, billed } = await transcribeTurn(audioFile, abort.signal);
+      if (billed) usage.record("elevenlabs", "stt", wavSeconds(audioFile.buffer), who(clone));
       send({ type: "transcript", text, ms: Date.now() - t0 });
       if (!text || /^[([].*[)\]]$/.test(text)) {
         // Nothing usable was heard (a cough, background noise, a clip too short to transcribe).
@@ -406,7 +424,7 @@ async function respond(res, clone, history, audioFile, req, tavusConversationId 
           send({ type: "audio", bytes: pcm.length });
         }
       : (pcm) => send({ type: "audio", pcm: pcm.toString("base64") });
-    const audioQueue = new SpeechQueue(clone.voiceId, send, abort.signal, emit);
+    const audioQueue = new SpeechQueue(clone.voiceId, send, abort.signal, emit, (chars) => usage.record("elevenlabs", "tts", chars, who(clone)));
     const splitter = new SentenceSplitter();
     let reply = "";
 
@@ -431,6 +449,7 @@ async function respond(res, clone, history, audioFile, req, tavusConversationId 
       }
     }
     const final = await stream.finalMessage();
+    usage.claude(final, who(clone), audioFile ? "turn" : "greet");
     if (final.stop_reason === "refusal") {
       const fallbackLine = `I'm sorry, ${clone.lovedOneName}, let's talk about something else.`;
       reply = fallbackLine;
@@ -460,7 +479,7 @@ async function transcribeTurn(audioFile, signal) {
   const args = { audio: audioFile.buffer, filename: audioFile.originalname || "turn.wav", mimetype: audioFile.mimetype, signal };
   for (let attempt = 1; ; attempt++) {
     try {
-      return { text: (await eleven.transcribe(args)).trim() };
+      return { text: (await eleven.transcribe(args)).trim(), billed: true };
     } catch (err) {
       if (signal.aborted) throw err;
       const status = Number(/\((\d{3})\)/.exec(err.message)?.[1]) || 0;
@@ -479,6 +498,37 @@ async function transcribeTurn(audioFile, signal) {
 app.use("/api/admin", requireAdmin);
 
 // Everything the dashboard shows: users, every AI version and its assets, and totals.
+// Spending: metered usage priced with editable rates, plus live account status from each provider.
+app.get("/api/admin/spend", async (req, res) => {
+  if (req.query.fresh) clearLiveCache();
+  const [summary, elevenlabs, anamLive, anthropicLive] = await Promise.all([usage.summary(), elevenLabsAccount(), anamAccount(), anthropicAccount()]);
+  const clones = new Map((await store.list()).map((c) => [c.id, c]));
+  for (const row of summary.byClone) {
+    const c = clones.get(row.key);
+    row.name = c ? c.name : "(deleted AI version)";
+    row.ownerEmail = c?.ownerEmail || null;
+  }
+  for (const row of summary.byOwner) {
+    if (!row.key) {
+      row.name = "No owner / admin";
+      continue;
+    }
+    const p = AUTH_MODE === "clerk" ? await getUserProfile(row.key).catch(() => null) : null;
+    const owned = [...clones.values()].find((c) => c.ownerId === row.key);
+    row.email = p?.email || owned?.ownerEmail || null;
+    row.name = p?.name || owned?.ownerName || row.email || row.key;
+  }
+  res.json({
+    ...summary,
+    configured: { claude: config.hasAnthropic, elevenlabs: config.hasEleven, anam: config.hasAnam, tavus: config.hasTavus, simli: config.hasSimli },
+    live: { elevenlabs, anam: anamLive, claude: anthropicLive },
+  });
+});
+
+app.put("/api/admin/spend/rates", async (req, res) => {
+  res.json({ rates: await usage.setRates(req.body || {}) });
+});
+
 app.get("/api/admin/overview", async (req, res) => {
   const clones = await Promise.all((await store.list()).map((c) => refreshAll(c).catch(() => c)));
   let users = [];
@@ -632,7 +682,9 @@ app.get("/api/clones/:id/selftest", async (req, res) => {
   let pcm = null;
   await step("Cloned voice (ElevenLabs text-to-speech)", async () => {
     const parts = [];
-    for await (const chunk of eleven.streamSpeech({ voiceId: clone.voiceId, text: "Hello, this is a quick test of the call system." })) parts.push(chunk);
+    const line = "Hello, this is a quick test of the call system.";
+    usage.record("elevenlabs", "tts", line.length, who(clone), { selftest: true });
+    for await (const chunk of eleven.streamSpeech({ voiceId: clone.voiceId, text: line })) parts.push(chunk);
     pcm = Buffer.concat(parts);
     if (!pcm.length) throw new Error("No audio came back.");
     return `${(pcm.length / 32000).toFixed(1)} s of audio`;
@@ -640,6 +692,7 @@ app.get("/api/clones/:id/selftest", async (req, res) => {
   if (pcm) {
     await step("Speech-to-text (ElevenLabs Scribe), on that audio", async () => {
       const wav = pcmToWav(pcm, 16000);
+      usage.record("elevenlabs", "stt", wavSeconds(wav), who(clone), { selftest: true });
       const text = await eleven.transcribe({ audio: wav, filename: "selftest.wav", mimetype: "audio/wav" });
       if (!text.trim()) throw new Error("It returned no words.");
       return `heard "${text.trim()}"`;
@@ -655,12 +708,18 @@ app.get("/api/clones/:id/selftest", async (req, res) => {
       system: [{ type: "text", text: buildSystemPrompt(clone), cache_control: { type: "ephemeral" } }],
       messages: [{ role: "user", content: "Hi, it's me. How are you today?" }],
     }).finalMessage();
+    usage.claude(msg, who(clone), "selftest");
     const text = msg.content.filter((b) => b.type === "text").map((b) => b.text).join("").trim();
     if (!text) throw new Error(`No reply (stop reason: ${msg.stop_reason}).`);
     return `"${text.slice(0, 120)}"`;
   });
   res.type("text").send(`TogetherMore self-test for ${clone.name}\n\n${lines.join("\n")}\n`);
 });
+
+// Length of a 16 kHz mono 16-bit WAV (what the call page records), in seconds.
+function wavSeconds(buf) {
+  return Math.max(0, buf.length - 44) / 32000;
+}
 
 function pcmToWav(pcm, rate) {
   const h = Buffer.alloc(44);
@@ -672,8 +731,9 @@ function pcmToWav(pcm, rate) {
 
 // Runs TTS requests concurrently but emits their audio strictly in sentence order.
 class SpeechQueue {
-  constructor(voiceId, send, signal, emit) {
+  constructor(voiceId, send, signal, emit, onChars) {
     this.voiceId = voiceId;
+    this.onChars = onChars;
     this.send = send;
     this.signal = signal;
     this.emit = emit;
@@ -682,6 +742,7 @@ class SpeechQueue {
   say(text) {
     const clean = text.replace(/\*+/g, "").trim();
     if (!clean) return;
+    this.onChars?.(clean.length);
     const chunks = [];
     let notify = null;
     let ended = false;
@@ -804,6 +865,7 @@ app.use((err, req, res, _next) => {
 const sweep = () => sweepOldVideos(store).catch((err) => console.warn("video sweep failed", err.message));
 setTimeout(sweep, 10_000);
 setInterval(sweep, 3600 * 1000).unref();
+setInterval(() => usage.sweepCalls(), 60 * 1000).unref();
 
 const server = app.listen(PORT, "0.0.0.0", () => {
   console.log(`TogetherMore clone demo on http://localhost:${PORT}`);
@@ -821,6 +883,7 @@ const server = app.listen(PORT, "0.0.0.0", () => {
 for (const signal of ["SIGTERM", "SIGINT"]) {
   process.once(signal, () => {
     console.log(`${signal} received: shutting down cleanly`);
+    usage.endAllCalls();
     server.close(() => process.exit(0));
     server.closeIdleConnections?.();
     setTimeout(() => process.exit(0), 3000).unref();

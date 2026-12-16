@@ -374,13 +374,20 @@ async function openFace(requested) {
   if (session.warning) el.notes.textContent = session.warning;
 
   const kind = { tavus: "tavus", anam: "anam", simli: "simli" }[session.mode] || "voice";
+  const endMeter = meterFor(session.meterId);
   let r = null;
   try {
     r = new RENDERERS[kind]();
     await r.start(session);
+    const stop = r.stop.bind(r);
+    r.stop = async () => {
+      endMeter();
+      return stop();
+    };
     setFaceChip(kind === "voice" ? { kind, label: "Voice only" } : session.face || { kind, label: kind });
   } catch (err) {
     console.warn("Face failed, falling back to voice only", err);
+    endMeter();
     await r?.stop().catch(() => {});
     r = new VoiceRenderer();
     await r.start();
@@ -389,6 +396,21 @@ async function openFace(requested) {
     setFaceChip({ kind: "voice", label: "Voice only" });
   }
   return r;
+}
+
+// Face time is metered on the server for the admin spending view: a heartbeat every minute while the
+// face is open, and an end signal when it closes. Returns the function that ends it.
+function meterFor(meterId) {
+  if (!meterId) return () => {};
+  const beat = (what) => navigator.sendBeacon?.(`/api/clones/${id}/session/${what}`, new Blob([JSON.stringify({ meterId })], { type: "application/json" }));
+  const timer = setInterval(() => beat("ping"), 60000);
+  let ended = false;
+  return () => {
+    if (ended) return;
+    ended = true;
+    clearInterval(timer);
+    beat("end");
+  };
 }
 
 // Swap the face mid-call. The mic, the conversation so far and the voice all carry on.

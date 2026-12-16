@@ -81,6 +81,23 @@ from `localhost`. Set `PUBLIC_URL` to a public tunnel URL if you want to test th
 - AI versions made before sign-in existed have **no owner**. Only admins see them until one is assigned in `/admin`.
 - Without the Clerk keys the demo falls back to the shared `DEMO_PASSWORD` browser prompt (everyone is an admin).
 
+## Spending (admin)
+
+`/admin` → **Spending** shows what each AI service is costing:
+
+- **Metered usage.** The server records every paid call as it happens (`lib/usage.js`, one line per event in
+  `DATA_DIR/usage/YYYY-MM.jsonl`): Claude tokens per model, ElevenLabs speech characters, transcription seconds and voice
+  clones, Anam / Tavus / Simli face minutes (the call page sends a heartbeat every minute and an end signal; a call
+  whose heartbeat stops is closed after 3 minutes), Anam avatars and Tavus face trainings. Shown for today, 7 days and
+  this month, as a 30-day chart, and by AI version and by user.
+- **Rates.** Claude is priced at Anthropic's list prices per model. The other services depend on your plan, so their
+  per-unit rates (and monthly plan fees) are editable on the page and stored in `DATA_DIR/usage/rates.json`. The
+  defaults are only starting points. Changing a rate re-prices the history.
+- **Live account status.** ElevenLabs credits used and left, the reset date and the next invoice (the API key needs the
+  user-read permission). Anam minutes and sessions this month, from its sessions API. The actual Anthropic bill for the
+  month if `ANTHROPIC_ADMIN_KEY` (an Admin API key from the Claude Console) is set. It covers the whole organization and
+  lags 4 to 24 hours. Tavus has no billing API, so the page links to its dashboard.
+
 ## Files
 
 | Path | What it does |
@@ -120,6 +137,9 @@ from `localhost`. Set `PUBLIC_URL` to a public tunnel URL if you want to test th
 | `GET /api/clones/:id/selftest` | Plain-text check of voice → speech-to-text → Claude for this AI version |
 | `POST /api/clones/:id/faces/tavus/retry` | Retry a failed HD face (optional multipart `video` if the kept one is gone) |
 | `GET /api/admin/overview` | Admin: users, all AI versions with their assets, totals |
+| `GET /api/admin/spend` | Admin: metered spend per provider (today / 7 days / month, 30-day series, by AI version, by user) and live account status (ElevenLabs credits, Anam minutes, Anthropic bill with `ANTHROPIC_ADMIN_KEY`) |
+| `PUT /api/admin/spend/rates` | Admin: JSON `{ provider: { rate: number } }` sets the per-unit rates used to price metered usage |
+| `POST /api/clones/:id/session/ping`, `/session/end` | Call page heartbeat / end, JSON `{ meterId }`: meters face minutes for the Spending view |
 | `GET /api/admin/clones/:id/video` | Admin: the training video |
 | `POST /api/admin/clones/:id/owner` | Admin: JSON `{ userId }` (or `null`) sets the owner |
 | `POST /api/admin/users/:userId/ban`, `/unban` | Admin: block / unblock a user (not admins or yourself) |

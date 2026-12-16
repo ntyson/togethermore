@@ -40,6 +40,36 @@
     dialog form { display: grid; gap: 14px; }
     dialog select { width: 100%; padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,.06); border: 1px solid var(--line); }
     dialog select option { color: #000; }
+    .spend-sum { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; margin-bottom: 18px; }
+    .money { font-variant-numeric: tabular-nums; }
+    .chart { padding: 18px; margin-bottom: 18px; }
+    .chart__bars { display: flex; align-items: flex-end; gap: 3px; height: 150px; margin-top: 12px; border-bottom: 1px solid var(--line); }
+    .chart__col { flex: 1; display: flex; flex-direction: column-reverse; min-width: 4px; height: 100%; }
+    .chart__col span { display: block; width: 100%; }
+    .chart__col span:last-child { border-radius: 3px 3px 0 0; }
+    .chart__axis { display: flex; justify-content: space-between; color: var(--muted-2); font-size: 12px; margin-top: 6px; }
+    .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
+    .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+    .providers { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; margin-bottom: 18px; }
+    .prov { padding: 18px; display: grid; gap: 10px; align-content: start; }
+    .prov h3 { font-size: 17px; display: flex; align-items: center; gap: 8px; }
+    .prov h3 i { width: 10px; height: 10px; border-radius: 3px; }
+    .prov .big { font-size: 26px; font-weight: 600; }
+    .prov dl { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; font-size: 13px; margin: 0; }
+    .prov dt { color: var(--muted); }
+    .prov dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+    .live { border-top: 1px solid var(--line); padding-top: 10px; font-size: 13px; display: grid; gap: 6px; }
+    .live b { font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted-2); }
+    .meter { height: 8px; border-radius: 99px; background: rgba(255,255,255,.08); overflow: hidden; }
+    .meter span { display: block; height: 100%; background: #8a5fd0; }
+    .meter.warn span { background: #f5b84a; }
+    .meter.bad span { background: #ff6b6b; }
+    .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 12px; margin-bottom: 18px; }
+    .rates { padding: 18px; margin-bottom: 40px; }
+    .rates form { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px 18px; margin-top: 12px; }
+    .rates label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+    .rates input { padding: 8px 10px; border-radius: 10px; background: rgba(255,255,255,.06); border: 1px solid var(--line); color: #fff; font-variant-numeric: tabular-nums; }
+    .rates fieldset { border: 0; padding: 0; margin: 0; display: contents; }
     .toast { position: fixed; bottom: 20px; left: 50%; translate: -50% 0; padding: 12px 18px; border-radius: 12px; background: #fff; color: #000; font-weight: 600; z-index: 10; }
   </style>
 </head>
@@ -55,10 +85,12 @@
       <div class="tabs" role="tablist">
         <button role="tab" aria-selected="true" data-tab="clones">AI versions</button>
         <button role="tab" aria-selected="false" data-tab="users">Users</button>
+        <button role="tab" aria-selected="false" data-tab="spend">Spending</button>
       </div>
       <input class="search" id="search" type="search" placeholder="Search names and emails…">
       <button class="btn btn--ghost btn--sm" id="refresh" type="button">Refresh</button>
     </div>
+    <div id="spend" hidden></div>
     <div class="tablewrap" id="table"><p class="muted" style="padding:20px">Loading…</p></div>
     <p class="muted small" style="margin:14px 0 50px" id="foot"></p>
   </div>

@@ -57,10 +57,11 @@ integration. There is no Railway CLI or token in our dev sessions, so deploys on
     │   ├── elevenlabs.js voice clone, streaming TTS (PCM 16 kHz), speech-to-text
     │   ├── persona.js    Claude system prompt for the AI version (dementia-appropriate rules live here)
     │   ├── sentences.js  sentence splitter for low-latency speech
-    │   └── store.js      JSON-file storage in DATA_DIR (clones/, uploads/), locked patch()
+    │   ├── store.js      JSON-file storage in DATA_DIR (clones/, uploads/), locked patch()
+    │   └── usage.js      spend meter: every paid call logged to DATA_DIR/usage/*.jsonl, rates, live provider balances
     ├── client/           browser sources, bundled by esbuild into public/build/
     │   ├── auth.js       loads Clerk, adds the session token to /api calls, account menu; every page calls startAuth()
-    │   ├── admin.js      admin dashboard: users (block, delete), all AI versions and assets, owners, retries
+    │   ├── admin.js      admin dashboard: users (block, delete), all AI versions and assets, owners, retries, Spending tab
     │   └── talk.js       call page (renderers: tavus / anam / simli / voice)
     └── public/           home (index.html), sign-in (auth.html), admin.html, create wizard (create.html/js),
                           call page (talk.html), shared/recorder.js, shared/video.js
@@ -85,7 +86,7 @@ integration. There is no Railway CLI or token in our dev sessions, so deploys on
 
 | Service | Variables |
 | --- | --- |
-| Demo (`/app`) | `ANTHROPIC_API_KEY`, `ELEVENLABS_API_KEY`, `ANAM_API_KEY`, `TAVUS_API_KEY`, `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `ADMIN_EMAILS`, `DATA_DIR=/data` (optional: `MAX_AI_VERSIONS_PER_USER`, `DEMO_PASSWORD` (used only without Clerk), `SIMLI_API_KEY`, `PUBLIC_URL`, `CLAUDE_MODEL`, `ANAM_AVATAR_MODEL`) |
+| Demo (`/app`) | `ANTHROPIC_API_KEY`, `ELEVENLABS_API_KEY`, `ANAM_API_KEY`, `TAVUS_API_KEY`, `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `ADMIN_EMAILS`, `DATA_DIR=/data` (optional: `MAX_AI_VERSIONS_PER_USER`, `DEMO_PASSWORD` (used only without Clerk), `SIMLI_API_KEY`, `PUBLIC_URL`, `CLAUDE_MODEL`, `ANAM_AVATAR_MODEL`, `ANTHROPIC_ADMIN_KEY` (an Admin API key, only so /admin → Spending can show the real Anthropic bill)) |
 | Site (`/`) | none needed |
 
 The demo service needs a **volume mounted at `/data`** so AI versions survive redeploys. Both services are started directly with `node`
@@ -130,6 +131,12 @@ when it stops the old container on each deploy. Through npm, that showed up as a
 - **Clerk sign-in and the admin dashboard are built and tested with fakes, not yet with a real Clerk app.** The first
   real run should check: sign-up/sign-in on /sign-in, an admin email gets /admin, a normal user sees only their own
   AI versions, and the account menu shows. AI versions made before sign-in have no owner: assign them in /admin.
+- **Spending** (/admin → Spending): the app meters every paid call itself (Claude tokens per model, ElevenLabs characters,
+  transcription seconds and voice clones, Anam/Tavus/Simli face minutes from the call page's heartbeat, avatar and face
+  trainings) and prices it with rates an admin can edit (stored in `DATA_DIR/usage/rates.json`; defaults are guesses
+  until set to the real plan rates). It also shows live balances: ElevenLabs credits (the key needs the user-read
+  permission), Anam minutes from its sessions API, and the real Anthropic bill if `ANTHROPIC_ADMIN_KEY` is set. Tavus
+  has no billing API. Metered numbers are estimates; invoices are the real bill.
 - **Debugging a call:** open `/api/clones/<id>/selftest` on the demo. It runs voice → speech-to-text → Claude on their own and
   prints which step fails and why. The call page also shows the reason in small print when a turn isn't understood.
 - **HD face failed** (e.g. Tavus billing)? The call page shows **Retry HD face**. It reuses the kept training video, or asks
