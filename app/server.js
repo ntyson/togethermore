@@ -308,14 +308,27 @@ app.post("/api/clones/:id/session", async (req, res) => {
   try {
     if (choice.kind === "tavus") {
       const t = clone.faces.tavus;
-      let palId = t.palId;
-      if (!palId) {
-        palId = (await tavus.createEchoPal({ name: `TogetherMore ${clone.name} ${clone.id.slice(0, 8)}`, faceId: t.faceId })).pal_id;
+      const newPal = async () => {
+        const id = (await tavus.createEchoPal({ name: `TogetherMore ${clone.name} ${clone.id.slice(0, 8)}`, faceId: t.faceId })).pal_id;
         await store.patch(clone.id, (c) => {
-          c.faces.tavus.palId = palId;
+          c.faces.tavus.palId = id;
         });
+        return id;
+      };
+      let palId = t.palId || (await newPal());
+      const convName = `${clone.name} with ${clone.lovedOneName}`;
+      let conv;
+      try {
+        conv = await tavus.createConversation({ palId, faceId: t.faceId, name: convName });
+      } catch (err) {
+        // PALs made before the catalog-voice fix use the face's own voice, which may still be
+        // provisioning. Replace the PAL with one that names a ready voice, then try once more.
+        if (!tavus.isVoiceNotReady(err)) throw err;
+        console.warn(`Tavus voice not ready for ${clone.id}; replacing the PAL`);
+        await tavus.deletePal(palId).catch(() => {});
+        palId = await newPal();
+        conv = await tavus.createConversation({ palId, faceId: t.faceId, name: convName });
       }
-      const conv = await tavus.createConversation({ palId, faceId: t.faceId, name: `${clone.name} with ${clone.lovedOneName}` });
       activeConversations.set(conv.conversation_id, clone.id);
       return res.json({ ...base, ...meter("tavus"), mode: "tavus", conversationId: conv.conversation_id, conversationUrl: conv.conversation_url, meetingToken: conv.meeting_token || null });
     }

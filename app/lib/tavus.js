@@ -49,13 +49,35 @@ export function deleteFace(faceId) {
 }
 
 // An echo-mode PAL: no Tavus STT/LLM/TTS, it just renders the face speaking the audio we send.
-export function createEchoPal({ name, faceId }) {
-  return call(
-    "POST",
-    "/v2/pals",
-    { pal_name: name, pipeline_mode: "echo", default_face_id: faceId },
-    "create PAL",
-  );
+//
+// Tavus still won't start a conversation unless the PAL's voice is ready, even though in echo mode
+// that voice is never heard. A face trained from video gets a default voice cloned from the video,
+// which takes a while to provision ("Voice '...' has no ready clone on any provider yet"). So the
+// PAL names a ready Tavus catalog voice instead; our ElevenLabs audio is what actually plays.
+export async function createEchoPal({ name, faceId }) {
+  const voiceId = await readyCatalogVoice();
+  const body = { pal_name: name, pipeline_mode: "echo", default_face_id: faceId };
+  if (voiceId) body.layers = { tts: { voice_id: voiceId } };
+  return call("POST", "/v2/pals", body, "create PAL");
+}
+
+// The first ready voice in the Tavus catalog (GET /v2/voices?source=system), cached.
+let catalogVoice = null;
+export async function readyCatalogVoice() {
+  if (catalogVoice) return catalogVoice;
+  try {
+    const list = await call("GET", "/v2/voices?source=system&limit=100", null, "list voices");
+    const ready = (list.data || []).find((v) => v.voice_id && v.status === "completed");
+    catalogVoice = ready?.voice_id || null;
+  } catch (err) {
+    console.warn(err.message);
+  }
+  return catalogVoice;
+}
+
+// The error Tavus gives when a PAL's voice isn't provisioned yet.
+export function isVoiceNotReady(err) {
+  return err?.status === 400 && /no ready clone|voice .* (not ready|provision)/i.test(err.message);
 }
 
 export function deletePal(palId) {
