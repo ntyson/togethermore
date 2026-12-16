@@ -40,14 +40,26 @@
     if (!cfg.hasAnthropic) missing.push("ANTHROPIC_API_KEY (conversation)");
     if (!cfg.hasEleven) missing.push("ELEVENLABS_API_KEY (voice clone, speech, transcription)");
     if (missing.length) setup.innerHTML = `<div class="notice notice--bad">The server is missing: ${missing.join(", ")}. Add them as environment variables and restart.</div>`;
-    if (!cfg.hasSimli) setup.insertAdjacentHTML("beforeend", `<div class="notice">SIMLI_API_KEY isn't set, so calls run in voice-only mode with a photo instead of a live face.</div>`);
+    if (!cfg.hasAnam && !cfg.hasTavus && !cfg.hasSimli) setup.insertAdjacentHTML("beforeend", `<div class="notice">No face provider is set (ANAM_API_KEY / TAVUS_API_KEY), so calls run in voice-only mode with a photo.</div>`);
+    else if (!cfg.hasAnam) setup.insertAdjacentHTML("beforeend", `<div class="notice">ANAM_API_KEY isn't set, so there's no quick face while the HD face trains.</div>`);
+    else if (!cfg.hasTavus) setup.insertAdjacentHTML("beforeend", `<div class="notice">TAVUS_API_KEY isn't set, so AI versions only get the quick face (no HD face).</div>`);
 
     const clones = await fetch("/api/clones").then((r) => r.json());
     const list = document.getElementById("list");
     const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-    const faceLabel = (f) => ({ completed: ["ok", "Own face ready"], pending: ["warn", "Face in queue"], processing: ["warn", "Face building"], failed: ["bad", "Face failed"], skipped: ["", "Voice only"] })[f.status] || ["", f.status || "Voice only"];
+    const faceLabel = (c) => {
+      const t = c.faces?.tavus?.status;
+      const a = c.faces?.anam?.status;
+      if (t === "ready") return ["ok", "HD face ready"];
+      if (a === "ready" && ["creating", "training", "preview"].includes(t)) return ["warn", "Quick face ready · HD training"];
+      if (a === "ready") return ["ok", "Quick face ready"];
+      if (t === "preview") return ["warn", "HD preview (watermarked) · training"];
+      if (a === "creating" || t === "creating" || t === "training") return ["warn", "Face being made"];
+      const f = c.face || {};
+      return ({ completed: ["ok", "Own face ready"], pending: ["warn", "Face in queue"], processing: ["warn", "Face building"], failed: ["bad", "Face failed"] })[f.status] || ["", "Voice only"];
+    };
     list.innerHTML = clones.length ? clones.map((c) => {
-      const [dot, label] = faceLabel(c.face);
+      const [dot, label] = faceLabel(c);
       return `<a class="card clone" href="/talk/${c.id}">
         <img src="${c.photoUrl}" alt="">
         <div><h3>${esc(c.name)}</h3><p class="muted small">Talks with ${esc(c.lovedOneName)}</p></div>

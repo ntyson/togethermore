@@ -62,3 +62,4 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .meter > span { display: block; height: 100%; width: 0; background: var(--grad-btn); transition: width .08s; }
 .spinner { width: 18px; height: 18px; border-radius: 50%; border: 2px solid rgba(255,255,255,.3); border-top-color: #fff; animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+.dot { display: inline-block; }

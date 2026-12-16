@@ -1,20 +1,25 @@
 // TogetherMore clone demo server.
 //
-// 1. Capture: a consenting person records a photo, ~1 minute of their voice and some stories.
-//    - Voice -> ElevenLabs Instant Voice Clone (ready in seconds)
-//    - Photo -> Simli Trinity-2 face generation (takes hours; a stand-in face is used meanwhile)
+// 1. Capture: a consenting person records ONE short video (speak, then sit still) and shares some stories.
+//    - Voice (from the video)      -> ElevenLabs Instant Voice Clone        ready in seconds
+//    - Still frame (from the video) -> Anam Cara-4 avatar ("quick face")   ready in about a minute
+//    - The video itself             -> Tavus Phoenix-4.5 face ("HD face")   preview in minutes, HD in hours
 // 2. Talk: the loved one speaks; we transcribe (ElevenLabs Scribe), Claude answers in the person's
-//    voice and style, ElevenLabs speaks it as 16 kHz PCM, and the browser lip-syncs it with Simli.
+//    voice and style, ElevenLabs speaks it as 16 kHz PCM, and the best face that's ready lip-syncs it.
 
 import express from "express";
 import multer from "multer";
 import crypto from "node:crypto";
+import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import Anthropic from "@anthropic-ai/sdk";
 import { Store } from "./lib/store.js";
 import * as eleven from "./lib/elevenlabs.js";
 import * as simli from "./lib/simli.js";
+import * as anam from "./lib/anam.js";
+import * as tavus from "./lib/tavus.js";
+import { initialFaces, startFaceJobs, refreshFaces, availableFaces, pickFace, faceSummary } from "./lib/faces.js";
 import { buildSystemPrompt } from "./lib/persona.js";
 import { SentenceSplitter } from "./lib/sentences.js";
 
@@ -27,7 +32,13 @@ const config = {
   hasAnthropic: Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN),
   hasEleven: Boolean(process.env.ELEVENLABS_API_KEY),
   hasSimli: Boolean(process.env.SIMLI_API_KEY),
+  hasAnam: Boolean(process.env.ANAM_API_KEY),
+  hasTavus: Boolean(process.env.TAVUS_API_KEY),
 };
+// Simli was the original face provider (4-hour build). It's only used when neither Anam nor Tavus is set.
+const useSimliForNewClones = config.hasSimli && !config.hasAnam && !config.hasTavus;
+const VIDEO_LINK_HOURS = 48; // Tavus needs the training video downloadable for 24h after submission
+const activeConversations = new Map(); // Tavus conversation_id -> clone id
 
 const store = new Store(DATA_DIR);
 await store.init();
@@ -40,7 +51,8 @@ app.set("trust proxy", true);
 const DEMO_PASSWORD = process.env.DEMO_PASSWORD;
 if (DEMO_PASSWORD) {
   app.use((req, res, next) => {
-    if (req.path === "/healthz") return next();
+    // Tavus downloads the training video from /media/<64 random hex>; it can't send a password.
+    if (req.path === "/healthz" || req.path.startsWith("/media/")) return next();
     const header = req.headers.authorization || "";
     const [scheme, encoded] = header.split(" ");
     if (scheme === "Basic" && encoded) {
@@ -59,10 +71,35 @@ app.use(express.static(path.join(here, "public"), { extensions: ["html"] }));
 app.get("/talk/:id", (_req, res) => res.sendFile(path.join(here, "public", "talk.html")));
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024, files: 3 } });
+// Create uploads go to disk: the training video can be a few hundred MB.
+const createUpload = multer({
+  storage: multer.diskStorage({
+    destination: store.uploadsDir,
+    filename: (_req, file, cb) => {
+      const ext = /mp4|quicktime/.test(file.mimetype) ? (file.mimetype.includes("quicktime") ? "mov" : "mp4") : file.mimetype.includes("webm") ? "webm" : "bin";
+      cb(null, `${crypto.randomBytes(32).toString("hex")}.${file.fieldname === "video" ? ext : `${file.fieldname}.tmp`}`);
+    },
+  }),
+  limits: { fileSize: 600 * 1024 * 1024, files: 3 },
+});
+
+// The training video, for Tavus to download. Unguessable name, no password, expires after 48h.
+app.get("/media/:file", async (req, res) => {
+  const file = store.videoPath(req.params.file);
+  if (!file) return res.status(404).end();
+  try {
+    const st = await fs.stat(file);
+    if (Date.now() - st.mtimeMs > VIDEO_LINK_HOURS * 3600 * 1000) return res.status(404).end();
+  } catch {
+    return res.status(404).end();
+  }
+  res.set("Cache-Control", "no-store");
+  res.sendFile(file);
+});
 
 // ---------- API ----------
 app.get("/api/config", (_req, res) => {
-  res.json({ ...config, model: MODEL, standInFaces: simli.STAND_IN_FACES });
+  res.json({ ...config, useSimliForNewClones, model: MODEL, standInFaces: simli.STAND_IN_FACES });
 });
 
 app.get("/api/clones", async (_req, res) => {
@@ -72,7 +109,7 @@ app.get("/api/clones", async (_req, res) => {
 app.get("/api/clones/:id", async (req, res) => {
   let clone = await store.get(req.params.id);
   if (!clone) return res.status(404).json({ error: "Not found" });
-  clone = await refreshFace(clone);
+  clone = await refreshAll(clone);
   res.json(publicClone(clone));
 });
 
@@ -84,12 +121,15 @@ app.get("/api/clones/:id/photo", async (req, res) => {
 
 app.post(
   "/api/clones",
-  upload.fields([{ name: "photo", maxCount: 1 }, { name: "voice", maxCount: 1 }]),
+  createUpload.fields([{ name: "video", maxCount: 1 }, { name: "photo", maxCount: 1 }, { name: "voice", maxCount: 1 }]),
   async (req, res) => {
+    const video = req.files?.video?.[0];
+    const tmp = [req.files?.photo?.[0], req.files?.voice?.[0]].filter(Boolean).map((f) => f.path);
+    let keepVideo = false;
     try {
       const b = req.body || {};
-      const photo = req.files?.photo?.[0];
-      const voice = req.files?.voice?.[0];
+      const photo = await readUpload(req.files?.photo?.[0]);
+      const voice = await readUpload(req.files?.voice?.[0]);
       const errors = {};
       if (b.consent !== "yes") errors.consent = "Consent is required.";
       if (!b.consentName || b.consentName.trim().length < 2) errors.consentName = "Type your full name to confirm consent.";
@@ -103,7 +143,7 @@ app.post(
       const id = crypto.randomUUID();
       const name = b.name.trim();
 
-      // Voice clone (seconds).
+      // Voice clone (seconds). Everything else waits on this, so a bad recording fails fast.
       const { voice_id } = await eleven.createVoiceClone({
         name: `TogetherMore - ${name} - ${id.slice(0, 8)}`,
         description: `AI version of ${name} for ${b.lovedOneName}. Consent given by ${b.consentName}.`,
@@ -112,16 +152,21 @@ app.post(
         mimetype: voice.mimetype || "audio/wav",
       });
 
-      // Face (hours). Start it now; a stand-in face is used until it completes.
+      // Tavus needs at least 1080p. Skip it (with a clear reason) rather than burn a training run.
+      const w = Number(b.videoWidth) || 0;
+      const h = Number(b.videoHeight) || 0;
+      const shortSide = Math.min(w, h);
+      let tavusSkipReason = null;
+      if (!video) tavusSkipReason = "No training video was uploaded.";
+      else if (shortSide && shortSide < 1080) tavusSkipReason = `The video is ${shortSide}p. The HD face needs 1080p or higher.`;
+      const faces = initialFaces(config, { hasVideoForTavus: !tavusSkipReason, tavusSkipReason });
+      keepVideo = faces.tavus.status === "creating";
+
+      // Legacy Simli face (hours), only when it's the only face provider configured.
       let face = { status: "skipped", faceId: null, error: null };
-      if (config.hasSimli) {
+      if (useSimliForNewClones) {
         try {
-          const r = await simli.startFaceGeneration({
-            image: photo.buffer,
-            filename: photo.originalname || "photo.jpg",
-            mimetype: photo.mimetype || "image/jpeg",
-            faceName: `${name}-${id.slice(0, 8)}`,
-          });
+          const r = await simli.startFaceGeneration({ image: photo.buffer, filename: "photo.jpg", mimetype: photo.mimetype || "image/jpeg", faceName: `${name}-${id.slice(0, 8)}` });
           face = { status: "pending", faceId: r.face_id, error: null, message: r.message, dispatchAfter: r.dispatch_after || null };
         } catch (err) {
           face = { status: "failed", faceId: null, error: String(err.message || err) };
@@ -141,14 +186,24 @@ app.post(
         standInFaceId: simli.STAND_IN_FACES.some((f) => f.id === b.standInFaceId) ? b.standInFaceId : simli.STAND_IN_FACES[0].id,
         voiceId: voice_id,
         face,
+        faces,
+        video: video ? { file: keepVideo ? video.filename : null, width: w || null, height: h || null, bytes: video.size, mimetype: video.mimetype } : null,
         consent: { name: b.consentName.trim(), at: new Date().toISOString(), ip: req.ip },
         createdAt: new Date().toISOString(),
       };
       await store.save(clone, photo);
       res.status(201).json(publicClone(clone));
+
+      // Build both faces in the background; the talk page polls for progress.
+      startFaceJobs({ store, clone, still: photo, videoUrl: video ? `${publicBase(req)}/media/${video.filename}` : null }).catch((err) =>
+        console.error("face jobs failed", err),
+      );
     } catch (err) {
       console.error("create clone failed", err);
-      res.status(502).json({ error: friendlyError(err) });
+      if (!res.headersSent) res.status(502).json({ error: friendlyError(err) });
+    } finally {
+      await Promise.all(tmp.map((p) => fs.rm(p, { force: true })));
+      if (video && !keepVideo) await fs.rm(video.path, { force: true });
     }
   },
 );
@@ -159,32 +214,69 @@ app.delete("/api/clones/:id", async (req, res) => {
   const problems = [];
   if (clone.voiceId && config.hasEleven) await eleven.deleteVoice(clone.voiceId).catch((e) => problems.push(`voice: ${e.message}`));
   if (clone.face?.faceId && config.hasSimli) await simli.deleteFace(clone.face.faceId).catch((e) => problems.push(`face: ${e.message}`));
+  const a = clone.faces?.anam;
+  if (a?.avatarId && config.hasAnam) await anam.deleteAvatar(a.avatarId).catch((e) => problems.push(`anam: ${e.message}`));
+  const t = clone.faces?.tavus;
+  if (t?.palId && config.hasTavus) await tavus.deletePal(t.palId).catch((e) => problems.push(`tavus pal: ${e.message}`));
+  if (t?.faceId && config.hasTavus) await tavus.deleteFace(t.faceId).catch((e) => problems.push(`tavus face: ${e.message}`));
   await store.remove(clone.id);
   res.json({ ok: true, problems });
 });
 
-// Session token for the browser's Simli client (the API key never leaves the server).
+// Start the live face for a call. Body: { face?: "tavus" | "anam" | "simli" | "voice" } (default: best ready).
+// API keys never leave the server: the browser only gets short-lived tokens or a room URL.
 app.post("/api/clones/:id/session", async (req, res) => {
   let clone = await store.get(req.params.id);
   if (!clone) return res.status(404).json({ error: "Not found" });
-  if (!config.hasSimli) return res.json({ mode: "voice-only" });
-  clone = await refreshFace(clone);
-  const usingOwnFace = clone.face?.status === "completed" && clone.face.faceId;
-  const faceId = usingOwnFace ? clone.face.faceId : clone.standInFaceId;
+  clone = await refreshAll(clone);
+  const choice = pickFace(clone, config, req.body?.face);
+  const base = { face: choice, available: availableFaces(clone, config) };
   try {
-    const token = await simli.createSessionToken({ faceId });
-    res.json({ mode: "avatar", session_token: token.session_token, faceId, usingOwnFace: Boolean(usingOwnFace) });
+    if (choice.kind === "tavus") {
+      const t = clone.faces.tavus;
+      let palId = t.palId;
+      if (!palId) {
+        palId = (await tavus.createEchoPal({ name: `TogetherMore ${clone.name} ${clone.id.slice(0, 8)}`, faceId: t.faceId })).pal_id;
+        await store.patch(clone.id, (c) => {
+          c.faces.tavus.palId = palId;
+        });
+      }
+      const conv = await tavus.createConversation({ palId, faceId: t.faceId, name: `${clone.name} with ${clone.lovedOneName}` });
+      activeConversations.set(conv.conversation_id, clone.id);
+      return res.json({ ...base, mode: "tavus", conversationId: conv.conversation_id, conversationUrl: conv.conversation_url, meetingToken: conv.meeting_token || null });
+    }
+    if (choice.kind === "anam") {
+      const { sessionToken } = await anam.createSessionToken({ avatarId: clone.faces.anam.avatarId });
+      return res.json({ ...base, mode: "anam", sessionToken });
+    }
+    if (choice.kind === "simli") {
+      const usingOwnFace = clone.face?.status === "completed" && clone.face.faceId;
+      const faceId = usingOwnFace ? clone.face.faceId : clone.standInFaceId;
+      const token = await simli.createSessionToken({ faceId });
+      return res.json({ ...base, mode: "simli", session_token: token.session_token, faceId, usingOwnFace: Boolean(usingOwnFace) });
+    }
+    return res.json({ ...base, mode: "voice-only" });
   } catch (err) {
-    console.error("simli token failed", err);
-    res.json({ mode: "voice-only", warning: `Avatar unavailable: ${friendlyError(err)}` });
+    console.error(`${choice.kind} session failed`, err);
+    res.json({ ...base, mode: "voice-only", warning: `${choice.label} unavailable: ${friendlyError(err)}` });
   }
+});
+
+// End a Tavus conversation (Anam and Simli sessions are closed by the browser SDK).
+app.post("/api/clones/:id/session/end", async (req, res) => {
+  const convId = req.body?.conversationId;
+  if (convId && activeConversations.get(convId) === req.params.id) {
+    activeConversations.delete(convId);
+    await tavus.endConversation(convId).catch((e) => console.warn("end conversation failed", e.message));
+  }
+  res.json({ ok: true });
 });
 
 // Greeting: the AI version says hello first, so the call opens naturally.
 app.post("/api/clones/:id/greet", async (req, res) => {
   const clone = await store.get(req.params.id);
   if (!clone) return res.status(404).json({ error: "Not found" });
-  await respond(res, clone, [], null, req);
+  await respond(res, clone, [], null, req, tavusTarget(req.body?.tavusConversationId, clone.id));
 });
 
 // One conversational turn: audio in, transcript + reply text + 16 kHz PCM audio out (NDJSON stream).
@@ -198,10 +290,14 @@ app.post("/api/clones/:id/turn", upload.single("audio"), async (req, res) => {
   } catch {
     history = [];
   }
-  await respond(res, clone, sanitizeHistory(history), req.file, req);
+  await respond(res, clone, sanitizeHistory(history), req.file, req, tavusTarget(req.body?.tavusConversationId, clone.id));
 });
 
-async function respond(res, clone, history, audioFile, req) {
+function tavusTarget(conversationId, cloneId) {
+  return conversationId && activeConversations.get(conversationId) === cloneId ? conversationId : null;
+}
+
+async function respond(res, clone, history, audioFile, req, tavusConversationId = null) {
   res.status(200);
   res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
   res.setHeader("Cache-Control", "no-store");
@@ -234,7 +330,16 @@ async function respond(res, clone, history, audioFile, req) {
 
     // Speak sentence by sentence: each sentence's TTS starts as soon as Claude finishes it,
     // and audio is sent strictly in order.
-    const audioQueue = new SpeechQueue(clone.voiceId, send, abort.signal);
+    // With a Tavus face, the server streams audio straight into the Tavus conversation (it plays
+    // there, lip-synced); the browser just gets the durations. Otherwise the browser gets the PCM.
+    const echo = tavusConversationId ? new tavus.EchoStream(tavusConversationId, crypto.randomUUID()) : null;
+    const emit = echo
+      ? (pcm) => {
+          echo.push(pcm);
+          send({ type: "audio", bytes: pcm.length });
+        }
+      : (pcm) => send({ type: "audio", pcm: pcm.toString("base64") });
+    const audioQueue = new SpeechQueue(clone.voiceId, send, abort.signal, emit);
     const splitter = new SentenceSplitter();
     let reply = "";
 
@@ -269,6 +374,7 @@ async function respond(res, clone, history, audioFile, req) {
       if (rest) audioQueue.say(rest);
     }
     await audioQueue.finish();
+    if (echo && !abort.signal.aborted) await echo.end();
     send({ type: "done", reply: reply.trim(), userText: audioFile ? messages[messages.length - 1].content : null });
   } catch (err) {
     if (abort.signal.aborted) return res.end();
@@ -280,10 +386,11 @@ async function respond(res, clone, history, audioFile, req) {
 
 // Runs TTS requests concurrently but emits their audio strictly in sentence order.
 class SpeechQueue {
-  constructor(voiceId, send, signal) {
+  constructor(voiceId, send, signal, emit) {
     this.voiceId = voiceId;
     this.send = send;
     this.signal = signal;
+    this.emit = emit;
     this.chain = Promise.resolve();
   }
   say(text) {
@@ -310,7 +417,7 @@ class SpeechQueue {
     this.chain = this.chain.then(async () => {
       this.send({ type: "sentence", text: clean });
       for (;;) {
-        while (chunks.length) this.send({ type: "audio", pcm: chunks.shift().toString("base64") });
+        while (chunks.length) this.emit(chunks.shift());
         if (ended) break;
         await new Promise((r) => (notify = r));
         notify = null;
@@ -326,6 +433,24 @@ class SpeechQueue {
 }
 
 // ---------- helpers ----------
+async function refreshAll(clone) {
+  clone = await refreshFaces({ store, clone, config });
+  return refreshFace(clone);
+}
+
+async function readUpload(file) {
+  if (!file) return null;
+  const buffer = await fs.readFile(file.path);
+  return { buffer, mimetype: file.mimetype, originalname: file.originalname, size: file.size };
+}
+
+// The public origin Tavus should download from. Railway sets X-Forwarded-Proto; PUBLIC_URL overrides.
+function publicBase(req) {
+  if (process.env.PUBLIC_URL) return process.env.PUBLIC_URL.replace(/\/$/, "");
+  if (process.env.RAILWAY_PUBLIC_DOMAIN) return `https://${process.env.RAILWAY_PUBLIC_DOMAIN}`;
+  return `${req.protocol}://${req.get("host")}`;
+}
+
 async function refreshFace(clone) {
   const f = clone.face;
   if (!config.hasSimli || !f?.faceId || !["pending", "processing"].includes(f.status)) return clone;
@@ -333,8 +458,9 @@ async function refreshFace(clone) {
   try {
     const s = await simli.generationStatus(f.faceId);
     const gen = (s.generations || []).find((g) => g.face_id === f.faceId) || s;
-    clone.face = { ...f, status: gen.status === "not_found" ? f.status : gen.status, queuePosition: gen.queue_position ?? null, checkedAt: new Date().toISOString() };
-    await store.update(clone);
+    clone = await store.patch(clone.id, (c) => {
+      c.face = { ...c.face, status: gen.status === "not_found" ? f.status : gen.status, queuePosition: gen.queue_position ?? null, checkedAt: new Date().toISOString() };
+    });
   } catch (err) {
     console.warn("face status check failed", err.message);
   }
@@ -363,6 +489,8 @@ function publicClone(c) {
     lovedOneRelationship: c.lovedOneRelationship,
     standInFaceId: c.standInFaceId,
     face: { status: c.face?.status, queuePosition: c.face?.queuePosition ?? null, error: c.face?.error || null },
+    faces: faceSummary(c),
+    available: availableFaces(c, config),
     createdAt: c.createdAt,
     photoUrl: `/api/clones/${c.id}/photo`,
   };
@@ -379,6 +507,8 @@ app.listen(PORT, "0.0.0.0", () => {
   console.log(`TogetherMore clone demo on http://localhost:${PORT}`);
   console.log(`  Claude: ${config.hasAnthropic ? MODEL : "MISSING ANTHROPIC_API_KEY"}`);
   console.log(`  ElevenLabs: ${config.hasEleven ? "ok" : "MISSING ELEVENLABS_API_KEY"}`);
-  console.log(`  Simli: ${config.hasSimli ? "ok" : "not set (voice-only mode)"}`);
+  console.log(`  Anam (quick face): ${config.hasAnam ? `ok (${anam.AVATAR_MODEL})` : "not set"}`);
+  console.log(`  Tavus (HD face): ${config.hasTavus ? "ok (phoenix-4.5)" : "not set"}`);
+  console.log(`  Simli: ${config.hasSimli ? (useSimliForNewClones ? "ok" : "ok (existing clones only)") : "not set"}`);
   console.log(`  Data: ${DATA_DIR}${DEMO_PASSWORD ? " | password protected" : ""}`);
 });

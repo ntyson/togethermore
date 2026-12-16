@@ -1,5 +1,8 @@
 # TogetherMore website
 
+> **New here (or a new Claude chat)?** Start with [`CLAUDE.md`](CLAUDE.md). It covers what TogetherMore is, both apps in this
+> repo (this marketing site and the clone demo in [`app/`](app/README.md)), the folder layout, and how Railway deploys them.
+
 The marketing and waitlist site for [togethermore.ai](https://togethermore.ai). It's built to bring in the **founding 1,000 families**.
 
 Plain static HTML/CSS/JS in `public/`, served by [`serve`](https://www.npmjs.com/package/serve). There's no build step.

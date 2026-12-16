@@ -1,24 +1,49 @@
 # TogetherMore clone demo (`app/`)
 
-Capture someone's face and voice, then have a live video conversation with their AI version.
+Record one short video of someone, then have a live video conversation with their AI version.
 
-1. **Consent and capture** (`/create`): the person confirms consent, takes a photo, reads a short script aloud for about a minute,
-   and adds how they talk plus the stories they share with their loved one.
-2. **Clone:**
-   - **Voice:** ElevenLabs Instant Voice Clone (`POST /v1/voices/add`). Ready in seconds.
-   - **Face:** Simli Trinity-2 face from the photo (`POST /faces/trinity`). **Simli takes about 4 hours** to build it. Until then,
-     calls use a stand-in Simli face (chosen during setup) with the person's real cloned voice. The call page switches to
-     their own face automatically once Simli reports it `completed`.
-3. **Talk** (`/talk/:id`): hands-free video call. The browser detects when the loved one stops speaking and sends that turn.
+1. **Consent and capture** (`/create`): the person confirms consent and records **one video** in the browser, or uploads one
+   recorded on a phone. They read a short script aloud for 30–90 seconds, then sit still for 30 seconds, as Tavus requires.
+   Then they add how they talk and the stories they share with their loved one.
+2. **Clone.** That one recording produces everything:
+
+   | What | From | Service | Ready in |
+   | --- | --- | --- | --- |
+   | Voice | Audio of the talking part (WAV) | ElevenLabs Instant Voice Clone | seconds |
+   | **Quick face** | A still frame from the "sit still" part (square, 1152 px) | **Anam** Cara-4 avatar | about a minute, no watermark |
+   | **HD face** | The video itself (must be 1080p or higher) | **Tavus** Phoenix-4.5 | preview in minutes (watermarked), full HD after a few hours of training |
+
+3. **Talk** (`/talk/:id`): a hands-free video call. The browser detects when the loved one stops speaking and sends that turn.
    - The server transcribes it with ElevenLabs Scribe.
    - Claude (`claude-opus-5-5`) replies in the person's style, using their stories.
-   - Each sentence is spoken with the cloned voice (ElevenLabs Flash, 16 kHz PCM) as soon as Claude finishes it.
-   - The browser streams that audio into Simli, which lip-syncs the face in real time.
+   - Each sentence is spoken in the cloned voice (ElevenLabs Flash, 16 kHz PCM) as soon as Claude finishes it.
+   - **The best face that's ready lip-syncs that audio.** The order is: HD Tavus face, then Anam quick face, then the
+     watermarked Tavus preview, then Simli (legacy), then voice only with the photo.
+   - The call page has a **"Face for this call"** picker, so you can compare faces side by side. It also shows the progress
+     of each face and switches to the HD face automatically on the next call once it's ready.
 
-The persona prompt (`lib/persona.js`) is tuned for talking with someone living with dementia: short, warm replies; it never
-corrects or quizzes, redirects gently, gives no medical advice, and points to real help in an emergency. If the loved one
-sincerely asks whether they're talking to a computer, it answers honestly and kindly. Change that in `lib/persona.js` if
-your product decision differs.
+The voice and the conversation are identical whichever face is on screen. Tavus and Anam are used **only as renderers**: Tavus
+runs an `echo`-mode PAL, and Anam runs an audio-passthrough session. Neither uses its own LLM, voice or speech recognition.
+
+The persona prompt (`lib/persona.js`) is tuned for talking with someone living with dementia. It keeps replies short and warm,
+never corrects or quizzes, redirects gently, gives no medical advice, and points to real help in an emergency. If the loved one
+sincerely asks whether they're talking to a computer, it answers honestly and kindly. Change that in `lib/persona.js` if your
+product decision differs.
+
+## How each face gets its audio
+
+- **Tavus (HD):** the browser joins the Tavus conversation's Daily room with no camera or mic, and only shows the face. The
+  **server** streams the speech audio into the conversation with `POST /v2/conversations/{id}/send-app-message`
+  (`conversation.echo`, `modality: "audio"`, base64 PCM 16 kHz, about 1 s per message, `done: true` on the last one).
+  Stop talking sends `conversation.interrupt`. See `lib/tavus.js` (`EchoStream`).
+- **Anam (quick):** the server makes a short-lived session token (`enableAudioPassthrough: true`). The browser SDK
+  (`@anam-ai/js-sdk`) receives the PCM chunks via `createAgentAudioInputStream().sendAudioChunk()`, and `endSequence()` at the
+  end of each reply.
+- **Simli (legacy):** the browser feeds PCM to `simli-client`. It's only used for new AI versions when neither Anam nor Tavus is set.
+
+Tavus has to **download** the training video, so the server serves it at `/media/<64 random hex chars>.mp4`. That path
+is exempt from the demo password, expires after 48 hours, and the file is **deleted** as soon as Tavus has finished with it
+(HD ready, or failed).
 
 ## Run locally
 
@@ -30,45 +55,59 @@ npm run build
 node --env-file=.env server.js
 ```
 
-Then open http://localhost:3001. Camera and microphone need `localhost` or HTTPS.
+Then open http://localhost:3001. Camera and microphone need `localhost` or HTTPS. Tavus can't download the training video
+from `localhost`. Set `PUBLIC_URL` to a public tunnel URL if you want to test the HD face locally.
 
 ## Deploy on Railway (second service, same repo)
 
 1. In the Railway project, click **+ New → GitHub Repo** and pick `ntyson/togethermore` again.
 2. In the new service, go to **Settings → Source → Root Directory** and set it to `/app`. Railway then uses `app/railway.json`,
    which builds the browser bundle, starts the server and health-checks `/healthz`.
-3. Under **Variables**, add `ANTHROPIC_API_KEY`, `ELEVENLABS_API_KEY`, `SIMLI_API_KEY`, `DEMO_PASSWORD` and `DATA_DIR=/data`.
-4. **Right-click the service → Attach volume**, mounted at `/data`, so AI versions survive redeploys.
-5. Under **Settings → Networking**, click **Generate Domain**.
+3. Under **Variables**, add `ANTHROPIC_API_KEY`, `ELEVENLABS_API_KEY`, `ANAM_API_KEY`, `TAVUS_API_KEY`, `DEMO_PASSWORD` and
+   `DATA_DIR=/data`.
+4. **Right-click the service → Attach volume**, mounted at `/data`, so AI versions (and training videos waiting for Tavus) survive redeploys.
+5. Under **Settings → Networking**, click **Generate Domain**. The server builds the video link for Tavus from Railway's
+   `RAILWAY_PUBLIC_DOMAIN`. Set `PUBLIC_URL` if you use a custom domain.
 
 ## Files
 
 | Path | What it does |
 | --- | --- |
-| `server.js` | Express server: API routes, consent capture, streaming conversation turns (NDJSON) |
+| `server.js` | Express server: API routes, consent capture, video upload, face sessions, streaming conversation turns (NDJSON) |
+| `lib/faces.js` | The two-stage face pipeline: starts the Anam and Tavus jobs, polls Tavus, picks the best face, deletes the video when done |
+| `lib/anam.js` | Anam: create/delete avatar, audio-passthrough session token |
+| `lib/tavus.js` | Tavus: create/poll/delete face, echo PAL, conversations, `EchoStream` (server → Tavus audio) |
+| `lib/simli.js` | Legacy Simli face (only used when Anam and Tavus are both unset) |
 | `lib/elevenlabs.js` | Voice clone, streaming TTS (PCM 16 kHz), speech-to-text, delete voice |
-| `lib/simli.js` | Face generation and status, session tokens, delete face, stand-in faces |
 | `lib/persona.js` | System prompt for the AI version |
 | `lib/sentences.js` | Splits Claude's stream into sentences for low-latency speech |
-| `lib/store.js` | File storage under `DATA_DIR` (one JSON file and photo per AI version) |
-| `public/create.html`, `public/create.js` | Capture wizard |
-| `public/talk.html`, `client/talk.js` | Live call (bundled with `simli-client` into `public/build/`) |
+| `lib/store.js` | File storage under `DATA_DIR`: `clones/<id>.json` + photo, `uploads/` training videos; locked read-modify-write |
+| `public/create.html`, `public/create.js` | Capture wizard (guided talk-then-still recording, or upload) |
+| `public/shared/video.js` | Recording format choice, still-frame grab, audio extraction from an uploaded video |
 | `public/shared/recorder.js` | Microphone capture, voice detection, WAV encoding |
+| `public/talk.html`, `client/talk.js` | Live call with one renderer per face (bundled by esbuild into `public/build/talk.js`) |
 
 ## API
 
 | Route | Purpose |
 | --- | --- |
-| `GET /api/config` | Which keys are configured, stand-in faces |
-| `GET /api/clones`, `GET /api/clones/:id` | List / fetch AI versions (fetch also refreshes face build status) |
-| `POST /api/clones` | Multipart: `photo`, `voice` (WAV), `consent=yes`, `consentName`, `name`, `relationship`, `lovedOneName`, `lovedOneRelationship`, `speakingStyle`, `stories`, `topics`, `avoid`, `standInFaceId` |
-| `DELETE /api/clones/:id` | Deletes the AI version and its ElevenLabs voice and Simli face |
-| `POST /api/clones/:id/session` | Simli session token (own face if ready, else stand-in), or `voice-only` |
-| `POST /api/clones/:id/greet` | Opening line, streamed |
-| `POST /api/clones/:id/turn` | Multipart `audio` (WAV) + `history` (JSON). Streams NDJSON: `transcript`, `text`, `sentence`, `audio` (base64 PCM16 16 kHz), `done`, `error` |
+| `GET /api/config` | Which keys are configured |
+| `GET /api/clones`, `GET /api/clones/:id` | List / fetch AI versions. Fetch also refreshes face status; the response has `faces` (progress) and `available` (faces usable now, best first) |
+| `POST /api/clones` | Multipart: `video`, `photo` (still JPEG), `voice` (WAV), `videoWidth`, `videoHeight`, `consent=yes`, `consentName`, `name`, `relationship`, `lovedOneName`, `lovedOneRelationship`, `speakingStyle`, `stories`, `topics`, `avoid`. Returns after the voice clone. Faces build in the background. |
+| `DELETE /api/clones/:id` | Deletes the AI version and its voice, Anam avatar, Tavus face and PAL (and Simli face) |
+| `POST /api/clones/:id/session` | JSON `{ face?: "tavus" \| "anam" \| "simli" \| "voice" }`. Returns a Tavus room, an Anam token, a Simli token, or voice-only |
+| `POST /api/clones/:id/session/end` | JSON `{ conversationId }`: ends a Tavus conversation |
+| `POST /api/clones/:id/greet` | Opening line, streamed. JSON `{ tavusConversationId? }` |
+| `POST /api/clones/:id/turn` | Multipart `audio` (WAV) + `history` (JSON) + optional `tavusConversationId`. Streams NDJSON: `transcript`, `text`, `sentence`, `audio` (`pcm` base64, or just `bytes` when the audio went to Tavus), `done`, `error` |
+| `GET /media/:file` | Training video for Tavus to download (no password, random name, 48 h) |
 
 ## Costs and limits to know
 
-- Every turn bills ElevenLabs (transcription and speech) and Claude. A live face bills Simli per minute.
-- Each custom Simli face uses one of your plan's Trinity-2 generations, and one account's generations start at least 10 minutes apart.
+- Every turn bills ElevenLabs (transcription and speech) and Claude. A live face bills Tavus or Anam per minute.
+- **Tavus:** custom faces need a paid plan. Video training needs **1080p or higher, 25+ fps, up to 750 MB, `.mp4` or `.webm`**.
+  Most laptop webcams are 720p, so the wizard warns about that and suggests recording on a phone and uploading.
+  A sub-1080p video still gets the quick face but skips the HD face. The preview carries a Tavus watermark until training finishes.
+- **Anam:** creating an avatar is subject to daily creation limits and moderation. Sessions count against your plan's concurrency.
 - ElevenLabs Instant Voice Cloning needs a paid ElevenLabs plan.
+- Nothing here has been run against the real Tavus or Anam APIs yet. It was built from their docs and tested against local mocks.
+  Expect to tune things on the first real run.

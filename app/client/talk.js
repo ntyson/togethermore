@@ -1,14 +1,24 @@
-// Live call page. Bundled by esbuild (see package.json "build") because it uses simli-client.
+// Live call page. Bundled by esbuild (see package.json "build") because it uses the face SDKs.
+//
+// The conversation pipeline is the same for every face: the browser detects when the loved one
+// speaks, the server transcribes it, Claude replies, and ElevenLabs speaks it in the cloned voice.
+// Only the "renderer" that turns that audio into a talking face changes:
+//   tavus  - HD Phoenix-4.5 face. The server streams the audio into the Tavus room; we just watch it.
+//   anam   - Quick Cara-4 face. We feed the audio to the Anam SDK (audio passthrough).
+//   simli  - Legacy Trinity face. We feed the audio to the Simli SDK.
+//   voice  - No face: the photo plus WebAudio playback.
 import { SimliClient, LogLevel } from "simli-client";
+import { createClient as createAnamClient, AnamEvent } from "@anam-ai/js-sdk";
+import Daily from "@daily-co/daily-js";
 import { Mic, VoiceDetector } from "../public/shared/recorder.js";
 
 const id = location.pathname.split("/").pop();
 const $ = (s) => document.getElementById(s);
 const el = {
-  stage: $("stage"), photo: $("photo"), video: $("simliVideo"), audio: $("simliAudio"), who: $("who"), faceChip: $("faceChip"),
+  stage: $("stage"), photo: $("photo"), video: $("faceVideo"), audio: $("faceAudio"), who: $("who"), faceChip: $("faceChip"),
   caption: $("caption"), controls: $("controls"), overlay: $("overlay"), title: $("title"), subtitle: $("subtitle"), start: $("start"),
   error: $("error"), status: $("status"), statusDot: $("statusDot"), level: $("level"), log: $("log"), notes: $("notes"),
-  mute: $("mute"), interrupt: $("interrupt"), end: $("end"), del: $("delete"),
+  mute: $("mute"), interrupt: $("interrupt"), end: $("end"), del: $("delete"), faceSelect: $("faceSelect"), progress: $("progress"),
 };
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -17,8 +27,8 @@ const BYTES_PER_SECOND = 16000 * 2; // 16 kHz, 16-bit mono
 let clone = null;
 let mic = null;
 let vad = null;
-let simli = null;
-let player = null; // voice-only playback
+let face = null; // the active renderer
+let inCall = false;
 let history = [];
 let busy = false; // a turn is being processed or spoken
 let muted = false;
@@ -26,6 +36,7 @@ let playbackEndsAt = 0;
 let current = null; // AbortController for the in-flight turn
 let levelTimer = null;
 let resumeTimer = null;
+let pollTimer = null;
 
 function setStatus(text, dot = "") {
   el.status.textContent = text;
@@ -44,8 +55,142 @@ function addLog(who, text, me = false) {
   el.log.scrollTop = el.log.scrollHeight;
   return p;
 }
+function speaking(on) {
+  el.stage.classList.toggle("is-speaking", on);
+}
+function showVideo(on) {
+  el.video.hidden = !on;
+  el.photo.hidden = on;
+}
 
-// ---------- Load ----------
+// ---------- Renderers ----------
+class VoiceRenderer {
+  kind = "voice";
+  async start() {
+    this.player = new PcmPlayer();
+  }
+  audio(bytes) {
+    this.player.enqueue(bytes);
+  }
+  endTurn() {}
+  interrupt() {
+    this.player.clear();
+  }
+  async stop() {
+    this.player?.close();
+  }
+}
+
+class SimliRenderer {
+  kind = "simli";
+  async start(session) {
+    this.client = new SimliClient(session.session_token, el.video, el.audio, null, LogLevel.ERROR);
+    this.client.on("speaking", () => speaking(true));
+    this.client.on("silent", () => speaking(false));
+    this.client.on("stop", () => inCall && endCall("The video session ended."));
+    this.client.on("error", (d) => console.warn("Simli error", d));
+    await this.client.start();
+    showVideo(true);
+  }
+  audio(bytes) {
+    this.client.sendAudioData(bytes);
+  }
+  endTurn() {}
+  interrupt() {
+    this.client.ClearBuffer();
+  }
+  async stop() {
+    await this.client?.stop();
+  }
+}
+
+class AnamRenderer {
+  kind = "anam";
+  async start(session) {
+    this.client = createAnamClient(session.sessionToken, { disableInputAudio: true });
+    this.client.addListener(AnamEvent.CONNECTION_CLOSED, (reason) => {
+      if (inCall && !this.stopping) endCall(`The video session ended (${reason}).`);
+    });
+    await this.client.streamToVideoElement("faceVideo");
+    this.stream = this.client.createAgentAudioInputStream({ encoding: "pcm_s16le", sampleRate: 16000, channels: 1 });
+    showVideo(true);
+  }
+  audio(bytes) {
+    this.stream.sendAudioChunk(bytes);
+    speaking(true);
+  }
+  endTurn() {
+    this.stream.endSequence();
+    setTimeout(() => performance.now() >= playbackEndsAt && speaking(false), Math.max(0, playbackEndsAt - performance.now()) + 100);
+  }
+  interrupt() {
+    this.client.interruptPersona();
+    this.stream.endSequence();
+    speaking(false);
+  }
+  async stop() {
+    this.stopping = true;
+    await this.client?.stopStreaming();
+  }
+}
+
+// Tavus runs on Daily. We join the room with no camera or mic (our own VAD handles listening),
+// show the face's video and audio, and the server pushes the speech audio into the room.
+class TavusRenderer {
+  kind = "tavus";
+  async start(session) {
+    this.conversationId = session.conversationId;
+    this.call = Daily.createCallObject({ audioSource: false, videoSource: false, subscribeToTracksAutomatically: true });
+    const gotVideo = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("The HD face didn't join the call in time.")), 45000);
+      this.call.on("track-started", ({ participant, track }) => {
+        if (participant?.local) return;
+        if (track.kind === "video") {
+          el.video.srcObject = new MediaStream([track]);
+          el.video.play().catch(() => {});
+          clearTimeout(timer);
+          resolve();
+        } else if (track.kind === "audio") {
+          el.audio.srcObject = new MediaStream([track]);
+          el.audio.play().catch(() => {});
+        }
+      });
+    });
+    this.call.on("app-message", ({ data }) => {
+      const role = data?.properties?.role;
+      if (role !== "pal" && role !== "replica") return;
+      if (data.event_type === "conversation.started_speaking") speaking(true);
+      if (data.event_type === "conversation.stopped_speaking") speaking(false);
+    });
+    this.call.on("left-meeting", () => inCall && !this.stopping && endCall("The video session ended."));
+    this.call.on("error", (e) => console.warn("Daily error", e));
+    const join = { url: session.conversationUrl, startVideoOff: true, startAudioOff: true };
+    if (session.meetingToken) join.token = session.meetingToken;
+    await this.call.join(join);
+    await gotVideo;
+    showVideo(true);
+  }
+  audio() {} // the server sends the audio to Tavus
+  endTurn() {}
+  interrupt() {
+    this.call?.sendAppMessage({ message_type: "conversation", event_type: "conversation.interrupt", conversation_id: this.conversationId }, "*");
+  }
+  async stop() {
+    if (this.stopping) return;
+    this.stopping = true;
+    navigator.sendBeacon?.(`/api/clones/${id}/session/end`, new Blob([JSON.stringify({ conversationId: this.conversationId })], { type: "application/json" }));
+    try {
+      await this.call?.leave();
+      await this.call?.destroy();
+    } catch {}
+    el.video.srcObject = null;
+    el.audio.srcObject = null;
+  }
+}
+
+const RENDERERS = { voice: VoiceRenderer, simli: SimliRenderer, anam: AnamRenderer, tavus: TavusRenderer };
+
+// ---------- Load + face progress ----------
 async function load() {
   const res = await fetch(`/api/clones/${id}`);
   if (!res.ok) {
@@ -55,22 +200,80 @@ async function load() {
   clone = await res.json();
   document.title = `${clone.name} — TogetherMore`;
   el.photo.src = clone.photoUrl;
-  el.who.innerHTML = `<span class="dot dot--ok"></span>${esc(clone.name)}`;
+  el.who.innerHTML = `<span class="dot dot--ok"></span>${esc(clone.name)} · AI version`;
   el.title.textContent = `Call ${clone.name}`;
   el.subtitle.textContent = `You're joining as ${clone.lovedOneName}. Allow the microphone when asked.`;
   el.start.hidden = false;
-  const f = clone.face?.status;
-  const faceText = {
-    completed: ["ok", `${clone.name}'s own face`],
-    pending: ["warn", `Stand-in face · ${clone.name}'s face is queued at Simli`],
-    processing: ["warn", `Stand-in face · ${clone.name}'s face is being built`],
-    failed: ["bad", `Stand-in face · face build failed`],
-  }[f];
-  if (faceText) {
-    el.faceChip.hidden = false;
-    el.faceChip.innerHTML = `<span class="dot dot--${faceText[0]}"></span>${esc(faceText[1])}`;
+  el.notes.textContent = "Voice cloned with ElevenLabs · conversation by Claude · live face by Tavus or Anam. Not medical advice.";
+  renderProgress();
+  schedulePoll();
+}
+
+function schedulePoll() {
+  clearTimeout(pollTimer);
+  const f = clone.faces || {};
+  const pending = f.anam?.status === "creating" || ["creating", "training", "preview"].includes(f.tavus?.status);
+  if (!pending) return;
+  pollTimer = setTimeout(async () => {
+    const r = await fetch(`/api/clones/${id}`).catch(() => null);
+    if (r?.ok) {
+      const before = JSON.stringify(clone.available);
+      clone = await r.json();
+      renderProgress(before !== JSON.stringify(clone.available));
+    }
+    schedulePoll();
+  }, 15000);
+}
+
+const ago = (iso) => {
+  const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
+  return m < 1 ? "just now" : m < 60 ? `${m} min ago` : `${Math.floor(m / 60)} h ${m % 60} min ago`;
+};
+
+function renderProgress(changed = false) {
+  const f = clone.faces || {};
+  const rows = [];
+  const a = f.anam || {};
+  if (a.status && a.status !== "off")
+    rows.push([
+      "Quick face",
+      { creating: ["warn", "Being made… (about a minute)"], ready: ["ok", "Ready"], failed: ["bad", `Failed: ${a.error || "unknown error"}`] }[a.status] || ["", a.status],
+    ]);
+  const t = f.tavus || {};
+  if (t.status && t.status !== "off") {
+    const started = t.startedAt ? ` · started ${ago(t.startedAt)}` : "";
+    rows.push([
+      "HD face",
+      {
+        creating: ["warn", "Sending your video to Tavus…"],
+        training: ["warn", `Preview being made (a few minutes)${started}`],
+        preview: t.tuningFailed
+          ? ["bad", "HD training failed. Only the watermarked preview works."]
+          : ["warn", `Preview ready (watermarked). HD version training, usually a few hours${started}`],
+        ready: ["ok", "Ready in full HD"],
+        failed: ["bad", `Not available: ${t.error || "unknown error"}`],
+      }[t.status] || ["", t.status],
+    ]);
   }
-  el.notes.textContent = "Voice cloned with ElevenLabs · conversation by Claude · live face by Simli. Not medical advice.";
+  el.progress.hidden = !rows.length;
+  el.progress.querySelector("div").innerHTML = rows
+    .map(([name, [dot, text]]) => `<p class="small"><span class="dot dot--${dot}"></span> <b>${name}:</b> ${esc(text)}</p>`)
+    .join("");
+
+  // Face picker: "best available" plus each ready option, for side-by-side comparison.
+  const keep = el.faceSelect.value;
+  const options = clone.available || [];
+  el.faceSelect.innerHTML =
+    `<option value="">Best available (${esc(options[0]?.label || "Voice only")})</option>` +
+    options.map((o) => `<option value="${o.kind}">${esc(o.label)}: ${esc(o.detail)}</option>`).join("");
+  if ([...el.faceSelect.options].some((o) => o.value === keep)) el.faceSelect.value = keep;
+  if (changed && inCall) el.notes.textContent = `A better face is ready: ${options[0]?.label}. It will be used on your next call.`;
+}
+
+function setFaceChip(choice) {
+  const dot = choice.kind === "voice" ? "bad" : choice.watermark ? "warn" : "ok";
+  el.faceChip.hidden = false;
+  el.faceChip.innerHTML = `<span class="dot dot--${dot}"></span>${esc(choice.label)}${choice.watermark ? " · watermarked" : ""}`;
 }
 
 // ---------- Call ----------
@@ -87,40 +290,45 @@ async function startCall() {
     return showError("Microphone access is needed for the call. Allow it in your browser and try again.");
   }
 
-  const session = await fetch(`/api/clones/${id}/session`, { method: "POST" }).then((r) => r.json()).catch(() => ({ mode: "voice-only" }));
-  if (session.mode === "avatar") {
-    try {
-      simli = new SimliClient(session.session_token, el.video, el.audio, null, LogLevel.ERROR);
-      simli.on("speaking", () => el.stage.classList.add("is-speaking"));
-      simli.on("silent", () => el.stage.classList.remove("is-speaking"));
-      simli.on("stop", () => endCall("The video session ended."));
-      simli.on("error", (d) => console.warn("Simli error", d));
-      await simli.start();
-      el.video.hidden = false;
-      el.photo.hidden = true;
-    } catch (err) {
-      console.warn("Avatar failed, falling back to voice only", err);
-      simli = null;
-      el.notes.textContent = `Live face unavailable (${err?.message || err}). Using voice only.`;
-    }
-  } else if (session.warning) {
-    el.notes.textContent = session.warning;
+  const session = await fetch(`/api/clones/${id}/session`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ face: el.faceSelect.value || undefined }),
+  })
+    .then((r) => r.json())
+    .catch(() => ({ mode: "voice-only" }));
+  if (session.warning) el.notes.textContent = session.warning;
+
+  const kind = { tavus: "tavus", anam: "anam", simli: "simli" }[session.mode] || "voice";
+  inCall = true;
+  try {
+    face = new RENDERERS[kind]();
+    await face.start(session);
+    setFaceChip(session.face || { kind, label: kind });
+  } catch (err) {
+    console.warn("Face failed, falling back to voice only", err);
+    await face?.stop().catch(() => {});
+    face = new VoiceRenderer();
+    await face.start();
+    showVideo(false);
+    el.notes.textContent = `Live face unavailable (${err?.message || err}). Using voice only.`;
+    setFaceChip({ kind: "voice", label: "Voice only" });
   }
-  if (!simli) player = new PcmPlayer();
 
   el.overlay.hidden = true;
   el.controls.hidden = false;
+  el.faceSelect.disabled = true;
 
   vad = new VoiceDetector(mic, {
     onStart: () => setStatus("Listening…", "live"),
-    onUtterance: (wav) => runTurn(`/api/clones/${id}/turn`, wav),
+    onUtterance: (wav) => runTurn("turn", wav),
   });
   levelTimer = setInterval(() => {
     el.level.style.width = `${Math.min(100, mic.level * 900)}%`;
   }, 80);
 
   // The AI version says hello first.
-  await runTurn(`/api/clones/${id}/greet`, null);
+  await runTurn("greet", null);
 }
 
 function listen() {
@@ -128,23 +336,29 @@ function listen() {
   const wait = Math.max(0, playbackEndsAt - performance.now()) + 450;
   clearTimeout(resumeTimer);
   resumeTimer = setTimeout(() => {
-    if (busy) return;
+    if (busy || !vad) return;
     vad.setEnabled(!muted);
     setStatus(muted ? "Muted" : "Your turn — go ahead and talk", muted ? "" : "ok");
   }, wait);
 }
 
-async function runTurn(url, wav) {
+async function runTurn(kind, wav) {
   busy = true;
   vad?.setEnabled(false);
   setStatus(wav ? "Thinking…" : "Connecting…", "warn");
   current = new AbortController();
+  const tavusConversationId = face?.kind === "tavus" ? face.conversationId : undefined;
 
   let body;
+  let headers;
   if (wav) {
     body = new FormData();
     body.append("audio", wav, "turn.wav");
     body.append("history", JSON.stringify(history));
+    if (tavusConversationId) body.append("tavusConversationId", tavusConversationId);
+  } else {
+    headers = { "Content-Type": "application/json" };
+    body = JSON.stringify({ tavusConversationId });
   }
 
   let userText = null;
@@ -154,7 +368,7 @@ async function runTurn(url, wav) {
   playbackEndsAt = performance.now();
 
   try {
-    const res = await fetch(url, { method: "POST", body, signal: current.signal });
+    const res = await fetch(`/api/clones/${id}/${kind}`, { method: "POST", body, headers, signal: current.signal });
     if (!res.ok || !res.body) throw new Error((await res.json().catch(() => ({}))).error || `Request failed (${res.status})`);
     for await (const msg of ndjson(res.body)) {
       if (msg.type === "transcript") {
@@ -169,10 +383,14 @@ async function runTurn(url, wav) {
         el.caption.textContent = msg.text;
         setStatus(`${clone.name} is talking`, "live");
       } else if (msg.type === "audio") {
-        playAudio(b64ToBytes(msg.pcm));
+        const bytes = msg.pcm ? b64ToBytes(msg.pcm) : null;
+        const length = bytes ? bytes.length : msg.bytes || 0;
+        playbackEndsAt = Math.max(playbackEndsAt, performance.now()) + (length / BYTES_PER_SECOND) * 1000;
+        if (bytes) face?.audio(bytes);
       } else if (msg.type === "error") {
         throw new Error(msg.error);
       } else if (msg.type === "done") {
+        face?.endTurn();
         if (!msg.empty) {
           if (userText) history.push({ role: "user", content: userText });
           if (reply.trim()) history.push({ role: "assistant", content: reply.trim() });
@@ -196,17 +414,9 @@ async function runTurn(url, wav) {
   }
 }
 
-function playAudio(bytes) {
-  const now = performance.now();
-  playbackEndsAt = Math.max(playbackEndsAt, now) + (bytes.length / BYTES_PER_SECOND) * 1000;
-  if (simli) simli.sendAudioData(bytes);
-  else player.enqueue(bytes);
-}
-
 function stopSpeaking() {
   current?.abort();
-  simli?.ClearBuffer();
-  player?.clear();
+  face?.interrupt();
   playbackEndsAt = performance.now();
   el.caption.textContent = "";
   busy = false;
@@ -224,22 +434,27 @@ el.mute.addEventListener("click", () => {
   } else listen();
 });
 el.end.addEventListener("click", () => endCall());
+addEventListener("pagehide", () => {
+  if (inCall) face?.stop();
+});
 
 async function endCall(message) {
+  if (!inCall) return;
+  inCall = false;
   current?.abort();
   clearInterval(levelTimer);
   clearTimeout(resumeTimer);
   vad?.destroy();
   mic?.close();
-  player?.close();
   try {
-    await simli?.stop();
+    await face?.stop();
   } catch {}
-  simli = mic = vad = player = null;
+  face = mic = vad = null;
+  speaking(false);
   el.controls.hidden = true;
   el.overlay.hidden = false;
-  el.video.hidden = true;
-  el.photo.hidden = false;
+  showVideo(false);
+  el.faceSelect.disabled = false;
   el.title.textContent = "Call ended";
   el.subtitle.textContent = message || `Call ${clone.name} again any time.`;
   el.start.textContent = "Call again";
@@ -248,7 +463,7 @@ async function endCall(message) {
 }
 
 el.del.addEventListener("click", async () => {
-  if (!clone || !confirm(`Delete ${clone.name}'s AI version? This also deletes the cloned voice and face. It can't be undone.`)) return;
+  if (!clone || !confirm(`Delete ${clone.name}'s AI version? This also deletes the cloned voice and faces. It can't be undone.`)) return;
   const res = await fetch(`/api/clones/${id}`, { method: "DELETE" });
   if (res.ok) location.href = "/";
   else alert("Delete failed.");
@@ -301,10 +516,10 @@ class PcmPlayer {
     src.start(at);
     this.next = at + buf.duration;
     this.sources.add(src);
-    el.stage.classList.add("is-speaking");
+    speaking(true);
     src.onended = () => {
       this.sources.delete(src);
-      if (!this.sources.size) el.stage.classList.remove("is-speaking");
+      if (!this.sources.size) speaking(false);
     };
   }
   clear() {
