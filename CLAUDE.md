@@ -186,8 +186,8 @@ when it stops the old container on each deploy. Through npm, that showed up as a
 - **Clerk is live on the site** at front.entersky.org (Railway service "front"; the demo is app.entersky.org). The Clerk
   production instance's primary domain is `entersky.org`, with `app.` and `front.` as allowed subdomains. A production
   publishable key decodes to its Clerk server (`pk_live_` + base64 of `clerk.<domain>$`); `server/auth.mjs` checks it
-  against the page's host and `/sign-in` explains a mismatch. As of Dec 16 the site's key still pointed at
-  `clerk.app.entersky.org` (from before the domain change), so the user needs to copy the current keys into both services.
+  against the page's host and `/sign-in` explains a mismatch. The site's key was updated on Dec 16 and points at
+  `clerk.entersky.org` (check the demo service has the same new key). Sign-in itself hasn't been confirmed working yet.
 - Gradient text (`background-clip: text`) only paints inside its box: italic accents need the padding + negative margin in
   `h1 em, h2 em`, or their tails and slant get clipped.
 - **Signups are saved to Postgres once the site service has `DATABASE_URL`.** That needs a PostgreSQL database added in the
