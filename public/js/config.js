@@ -15,6 +15,6 @@ window.TM_CONFIG = {
   shareUrl: "https://togethermore.ai/",
   // Pre-filled message for the Share, WhatsApp, Text and Email buttons (the link is added after it).
   shareText:
-    "Thought of you. TogetherMore makes an AI version of you, with your face, voice and family stories, to keep a loved one with dementia company when you can't be there. They're opening to 1,000 founding families first:",
-  shareEmailSubject: "Thought this might help",
+    "Thought you'd like this. TogetherMore is a friendly AI companion made with your face, your voice and your family's stories, so the people you love always have someone to chat with. They're opening to the first 1,000 families:",
+  shareEmailSubject: "Thought you'd like this",
 };

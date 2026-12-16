@@ -1,9 +1,11 @@
 /*
  * Waitlist form, in two steps:
- *   1. About their loved one (careName, careAge, dementia) — the emotional, easy start.
- *   2. About them (name, email) — personalised with the loved one's name.
- * It sends one request at the end, with the same JSON payload the current togethermore.ai site sends:
+ *   1. Who it's for (careName, careAge, and "How much help do they need day to day?").
+ *   2. You (name, email), personalised with their name.
+ * It sends one request at the end, with the JSON payload the waitlist API expects:
  *   { name, email, careName, careAge, dementia, website (honeypot), openedAt }
+ * The API still requires a `dementia` value of early|middle|severe. The site never shows that word: the "help"
+ * answer is sent in that field (A little → early, Some → middle, A lot → severe). See HELP_TO_API below.
  * Expects { success: true } on success, or { success: false, error?, fields?: { [name]: message } }.
  */
 (function () {
@@ -31,7 +33,9 @@
   var endpoint = cfg.waitlistEndpoint || form.dataset.waitlistEndpoint;
   var STORAGE_KEY = "togethermore_waitlist_submitted"; // same key as the current site
   var EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-  var STEP_FIELDS = { 1: ["careName", "careAge", "dementia"], 2: ["name", "email"] };
+  var STEP_FIELDS = { 1: ["careName", "careAge", "help"], 2: ["name", "email"] };
+  // Form answer → the value the API's `dementia` field accepts.
+  var HELP_TO_API = { "a-little": "early", "some": "middle", "a-lot": "severe" };
   var openedAt = 0;
   var inFlight = false;
   var source = "direct";
@@ -123,22 +127,25 @@
       focusField(names[0]);
       return;
     }
-    if (careNameOut) careNameOut.textContent = firstName(data.careName) || "your loved one";
-    track("waitlist_step2", { source: source, dementia: data.dementia });
+    if (careNameOut) careNameOut.textContent = possessive(data.careName);
+    track("waitlist_step2", { source: source, help: data.help });
     showStep(2);
   }
 
   function firstName(s) { return String(s || "").trim().split(/\s+/)[0] || ""; }
+  function possessive(s) { var f = firstName(s); return f ? f + "'s" : "their"; }
   function pick(obj, keys) {
     var out = {};
     keys.forEach(function (k) { if (obj[k]) out[k] = obj[k]; });
     return out;
   }
-  function stepOf(field) { return STEP_FIELDS[1].indexOf(field) !== -1 ? 1 : 2; }
+  // Server errors for the API's `dementia` field belong to the "help" question.
+  function formField(field) { return field === "dementia" ? "help" : field; }
+  function stepOf(field) { return STEP_FIELDS[1].indexOf(formField(field)) !== -1 ? 1 : 2; }
 
   /* ---------- Errors ---------- */
   function fieldEl(name) {
-    if (name === "dementia") return form.querySelector(".choices");
+    if (name === "help") return form.querySelector(".choices");
     return form.querySelector('[name="' + name + '"]');
   }
   function showError(name, msg) {
@@ -155,7 +162,7 @@
     if (submitError) submitError.textContent = "";
   }
   function focusField(name) {
-    var el = name === "dementia" ? form.querySelector('[name="dementia"]') : fieldEl(name);
+    var el = name === "help" ? form.querySelector('[name="help"]') : fieldEl(name);
     if (el) el.focus();
   }
   function setLoading(on) {
@@ -169,7 +176,7 @@
     body.hidden = false;
     success.hidden = true;
     setLoading(false);
-    if (careNameOut) careNameOut.textContent = "your loved one";
+    if (careNameOut) careNameOut.textContent = "their";
     showStep(1, { focus: false });
   }
 
@@ -187,7 +194,7 @@
       email: String(fd.get("email") || "").trim(),
       careName: String(fd.get("careName") || "").trim(),
       careAge: String(fd.get("careAge") || "").trim(),
-      dementia: String(fd.get("dementia") || ""),
+      help: String(fd.get("help") || ""),
       website: String(fd.get("website") || ""),
       openedAt: openedAt,
     };
@@ -197,13 +204,13 @@
     if (!d.name || d.name.length < 2) errors.name = "Please enter your name.";
     if (!d.email) errors.email = "Please enter your email.";
     else if (!EMAIL_RE.test(d.email)) errors.email = "Please enter a valid email address.";
-    if (!d.careName || d.careName.length < 2) errors.careName = "Please enter your loved one's name.";
+    if (!d.careName || d.careName.length < 2) errors.careName = "Please enter their name.";
     if (d.careAge === "") errors.careAge = "Enter their age.";
     else {
       var age = Number(d.careAge);
       if (!Number.isInteger(age) || age < 0 || age > 120) errors.careAge = "Enter 0–120.";
     }
-    if (["early", "middle", "severe"].indexOf(d.dementia) === -1) errors.dementia = "Please choose a stage.";
+    if (!HELP_TO_API[d.help]) errors.help = "Please choose one.";
     return errors;
   }
 
@@ -214,9 +221,21 @@
     var first = names.filter(function (n) { return stepOf(n) === 1; })[0] || names[0];
     var target = stepOf(first);
     if (target !== currentStep) showStep(target, { focus: false });
-    names.forEach(function (n) { showError(n, String(errors[n])); });
-    focusField(first);
+    names.forEach(function (n) { showError(formField(n), String(errors[n])); });
+    focusField(formField(first));
     return true;
+  }
+
+  function toPayload(d) {
+    return {
+      name: d.name,
+      email: d.email,
+      careName: d.careName,
+      careAge: d.careAge,
+      dementia: HELP_TO_API[d.help],
+      website: d.website,
+      openedAt: d.openedAt,
+    };
   }
 
   /* ---------- Submit ---------- */
@@ -234,7 +253,7 @@
     fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(data),
+      body: JSON.stringify(toPayload(data)),
     })
       .then(function (res) {
         return res.json().catch(function () { return {}; }).then(function (json) { return { res: res, json: json }; });
@@ -251,11 +270,11 @@
         savePrior(data.email);
         if (successEmail) successEmail.textContent = data.email;
         var you = firstName(data.name);
-        if (successTitle) successTitle.textContent = you ? "Welcome, " + you + ". You're a Founding Family." : "Welcome, Founding Family.";
+        if (successTitle) successTitle.textContent = you ? "You're on the list, " + you + "." : "You're on the list.";
         body.hidden = true;
         success.hidden = false;
         if (successTitle) successTitle.focus({ preventScroll: true });
-        track("waitlist_submit", { source: source, dementia: data.dementia });
+        track("waitlist_submit", { source: source, help: data.help });
       })
       .catch(function () {
         if (submitError) submitError.textContent = "Network error. Please check your connection and try again.";
@@ -269,6 +288,6 @@
 
   // Keep step 2's heading in sync if they go back and change the name.
   if (step2Title) form.querySelector("input[name='careName']").addEventListener("input", function (e) {
-    if (careNameOut) careNameOut.textContent = firstName(e.target.value) || "your loved one";
+    if (careNameOut) careNameOut.textContent = possessive(e.target.value);
   });
 })();

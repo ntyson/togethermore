@@ -37,13 +37,12 @@ integration. There is no Railway CLI or token in our dev sessions, so deploys on
 ├── package.json          "start": serve public on $PORT
 ├── railway.json          start command + health check "/"
 ├── public/
-│   ├── index.html        landing page: hero, problem + sourced stats, why a familiar face (animated conversation), how it
-│   │                     works, a day with TogetherMore, benefits, comparison, demo, trust, Founding 1,000 + care partners, FAQ, CTA
+│   ├── index.html        landing page: hero, how it works, never a replacement, what it brings, Founding 1,000, FAQ, CTA
 │   ├── terms.html, privacy.html   legal text (copied word for word from the original site; don't rewrite)
 │   ├── css/styles.css
 │   ├── js/config.js      ← editable settings: waitlist endpoint, founding counter (spotsClaimed), share text
-│   ├── js/main.js        nav, reveals, conversation animation, demo modal, share links, analytics events (with CTA source)
-│   ├── js/waitlist.js    two-step waitlist form (loved one, then you); one request, same payload
+│   ├── js/main.js        nav, reveals, founding counter, modal helper, share links, analytics events (with CTA source)
+│   ├── js/waitlist.js    two-step waitlist form (who it's for, then you); "help" answer → API `dementia` field
 │   └── images/, videos/, serve.json (/ → index.html, no directory listings, headers)
 └── app/                  clone demo (see app/README.md for full detail)
     ├── server.js         Express: API, video upload, face sessions, streaming turns (NDJSON)
@@ -121,12 +120,19 @@ when it stops the old container on each deploy. Through npm, that showed up as a
   API). Then mint RS256 session tokens whose header includes `cat: "cl_B7d4PD111AAA"`. The Clerk UI itself can't load in
   dev sessions, because Clerk's hosts aren't on the network allowlist.
 - Keep `public/terms.html` and `public/privacy.html` text as-is unless the user supplies new legal text.
+- **Public wording (marketing site and anything families see): never mention dementia, memory loss or any health condition,
+  and make no medical or health claims** (no tracking, cognitive trends, care teams or "slows decline"). This is so TogetherMore
+  isn't treated as a medical device. Position it as **companionship that never replaces family**, and keep the page simple.
+  The waitlist API still needs a `dementia` field, so the form asks "How much help do they need day to day?" and maps the
+  answer (see README.md).
 - Product decisions on record: if the loved one sincerely asks, the AI version says it's an AI. It gives no medical advice.
   It never corrects or quizzes the loved one. All of this is in `app/lib/persona.js`.
 
 ## Status / open items (update this as things change)
 
 - The marketing site is live on Railway from `main`.
+- `public/terms.html` and `public/privacy.html` still mention dementia. Waiting on new legal text from the user.
+- The old demo video (`hero-demo.mp4`) was removed from the site: its burned-in captions made medical claims. It's in git history.
 - The demo is live on Railway. Voice and Claude are confirmed working there.
 - **Clerk sign-in and the admin dashboard are built and tested with fakes, not yet with a real Clerk app.** The first
   real run should check: sign-up/sign-in on /sign-in, an admin email gets /admin, a normal user sees only their own

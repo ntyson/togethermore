@@ -12,15 +12,10 @@
     } catch (e) {}
   }
   window.tmTrack = track;
-  // Which button opened something ("hero", "founding", "sticky", ...), so we can see which CTAs convert.
-  function ctaSource(el) {
+  // Which button opened the form ("hero", "founding", "sticky", ...), so we can see which buttons convert.
+  window.tmCtaSource = function (el) {
     return (el && el.getAttribute && el.getAttribute("data-cta")) || "direct";
-  }
-  window.tmCtaSource = ctaSource;
-
-  document.querySelectorAll("[data-track]").forEach(function (el) {
-    el.addEventListener("click", function () { track(el.getAttribute("data-track")); });
-  });
+  };
 
   /* ---------- Toast ---------- */
   var toastEl = document.querySelector("[data-toast]");
@@ -32,9 +27,8 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { toastEl.classList.remove("is-visible"); }, 2600);
   }
-  window.tmToast = toast;
 
-  /* ---------- Nav background on scroll + sticky mobile CTA ---------- */
+  /* ---------- Nav background on scroll + sticky mobile button ---------- */
   var nav = document.querySelector("[data-nav]");
   var sticky = document.querySelector("[data-sticky-cta]");
   var hero = document.querySelector(".hero");
@@ -68,47 +62,7 @@
     reveals.forEach(function (el) { el.classList.add("is-visible"); });
   }
 
-  /* ---------- Conversation demo: plays line by line when scrolled into view ---------- */
-  var convo = document.querySelector("[data-convo]");
-  if (convo && "IntersectionObserver" in window && !reduceMotion) {
-    var seq = convo.querySelectorAll(".line, .convo__verdict");
-    convo.classList.add("is-armed");
-    var played = false;
-    var cio = new IntersectionObserver(function (entries) {
-      if (played || !entries.some(function (e) { return e.isIntersecting; })) return;
-      played = true;
-      cio.disconnect();
-      play(0);
-    }, { threshold: 0.35 });
-    cio.observe(convo);
-
-    function play(i) {
-      if (i >= seq.length) return;
-      var el = seq[i];
-      var isReply = el.classList.contains("line--ai");
-      if (!isReply) {
-        el.classList.add("is-shown");
-        setTimeout(function () { play(i + 1); }, i === 0 ? 700 : 1100);
-        return;
-      }
-      // Show typing dots where the reply will appear, then the reply itself.
-      var dots = document.createElement("span");
-      dots.className = "dots";
-      dots.setAttribute("aria-hidden", "true");
-      dots.innerHTML = "<span></span><span></span><span></span>";
-      el.appendChild(dots);
-      el.classList.add("is-typing");
-      setTimeout(function () {
-        dots.remove();
-        el.classList.remove("is-typing");
-        el.classList.add("is-shown");
-        // Pause a little longer after a reply that carries a note, so it can be read.
-        setTimeout(function () { play(i + 1); }, el.querySelector(".note") ? 1700 : 1200);
-      }, 1100);
-    }
-  }
-
-  /* ---------- Lazy-play muted loop videos only when visible ---------- */
+  /* ---------- Play muted loop videos only while visible ---------- */
   var loops = document.querySelectorAll("video[autoplay][muted]");
   if ("IntersectionObserver" in window) {
     var vio = new IntersectionObserver(function (entries) {
@@ -133,14 +87,13 @@
     requestAnimationFrame(function () { setTimeout(function () { bar.style.width = (claimed / total) * 100 + "%"; }, 200); });
   }
 
-  /* ---------- Generic modal helper ---------- */
+  /* ---------- Modal helper (used by the waitlist form) ---------- */
   var openModals = [];
   function makeModal(modal, opts) {
     opts = opts || {};
     var lastFocus = null;
     function open(trigger) {
       if (modal.classList.contains("is-open")) return;
-      openModals.forEach(function (m) { m.close(true); });
       lastFocus = trigger || document.activeElement;
       modal.classList.add("is-open");
       modal.setAttribute("aria-hidden", "false");
@@ -152,20 +105,20 @@
         if (f) f.focus({ preventScroll: true });
       });
     }
-    function close(silent) {
+    function close() {
       if (!modal.classList.contains("is-open")) return;
       modal.classList.remove("is-open");
       modal.setAttribute("aria-hidden", "true");
       openModals = openModals.filter(function (m) { return m !== api; });
       if (!openModals.length) document.body.classList.remove("modal-open");
       if (opts.onClose) opts.onClose();
-      if (!silent && lastFocus && lastFocus.focus) { try { lastFocus.focus({ preventScroll: true }); } catch (e) {} }
+      if (lastFocus && lastFocus.focus) { try { lastFocus.focus({ preventScroll: true }); } catch (e) {} }
     }
-    // Basic focus trap
+    // Keep keyboard focus inside the open dialog
     modal.addEventListener("keydown", function (e) {
       if (e.key !== "Tab") return;
       var f = Array.prototype.filter.call(
-        modal.querySelectorAll("a[href], button:not([disabled]), input:not([tabindex='-1']), video[controls]"),
+        modal.querySelectorAll("a[href], button:not([disabled]), input:not([tabindex='-1'])"),
         function (el) { return el.offsetParent !== null; }
       );
       if (!f.length) return;
@@ -180,27 +133,6 @@
     if (e.key === "Escape" && openModals.length) openModals[openModals.length - 1].close();
   });
   window.tmMakeModal = makeModal;
-
-  /* ---------- Demo video modal ---------- */
-  var demoEl = document.querySelector("[data-demo-modal]");
-  if (demoEl) {
-    var demoVideo = demoEl.querySelector("[data-demo-video]");
-    var demo = makeModal(demoEl, {
-      focus: ".modal__close",
-      onOpen: function (trigger) {
-        if (demoVideo) { demoVideo.currentTime = 0; var p = demoVideo.play(); if (p && p.catch) p.catch(function () {}); }
-        track("demo_open", { source: ctaSource(trigger) });
-      },
-      onClose: function () { if (demoVideo) demoVideo.pause(); },
-    });
-    document.querySelectorAll("[data-demo-open]").forEach(function (b) {
-      b.addEventListener("click", function (e) { e.preventDefault(); demo.open(b); });
-    });
-    demoEl.querySelectorAll("[data-demo-close]").forEach(function (b) {
-      b.addEventListener("click", function () { demo.close(); });
-    });
-    if (location.hash === "#demo") demo.open();
-  }
 
   /* ---------- Share / copy link ---------- */
   var shareUrl = cfg.shareUrl || location.origin + location.pathname;
@@ -226,12 +158,12 @@
   });
   document.querySelectorAll("[data-copy-link]").forEach(function (b) { b.addEventListener("click", copyLink); });
 
-  // Direct share links: families coordinate care in group chats, texts and email threads.
+  // Direct share links: families plan together in group chats, texts and email threads.
   var msg = shareText ? shareText + " " + shareUrl : shareUrl;
   var shareHrefs = {
     whatsapp: "https://wa.me/?text=" + encodeURIComponent(msg),
     sms: "sms:?&body=" + encodeURIComponent(msg),
-    email: "mailto:?subject=" + encodeURIComponent(cfg.shareEmailSubject || "Thought this might help") +
+    email: "mailto:?subject=" + encodeURIComponent(cfg.shareEmailSubject || "Thought you'd like this") +
       "&body=" + encodeURIComponent(msg),
   };
   document.querySelectorAll("[data-share-link]").forEach(function (a) {
