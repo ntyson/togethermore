@@ -56,6 +56,8 @@ integration. There is no Railway CLI or token in our dev sessions, so deploys on
     │   ├── simli.js      legacy face provider (only if Anam and Tavus are both unset)
     │   ├── elevenlabs.js voice clone, streaming TTS (PCM 16 kHz), speech-to-text
     │   ├── persona.js    Claude system prompt for the AI version (dementia-appropriate rules live here)
+    │   ├── people.js     profiles: "self" (the family member) and "lovedOne"; Life Story entries, topics
+    │   ├── memory.js     Claude jobs that grow a Life Story: training interviewer, learn-from-call, summary
     │   ├── sentences.js  sentence splitter for low-latency speech
     │   ├── store.js      JSON-file storage in DATA_DIR (clones/, uploads/), locked patch()
     │   └── usage.js      spend meter: every paid call logged to DATA_DIR/usage/*.jsonl, rates, live provider balances
@@ -64,11 +66,25 @@ integration. There is no Railway CLI or token in our dev sessions, so deploys on
     │   ├── admin.js      admin dashboard: users (block, delete), all AI versions and assets, owners, retries, Spending tab
     │   └── talk.js       call page (renderers: tavus / anam / simli / voice)
     └── public/           home (index.html), sign-in (auth.html), admin.html, create wizard (create.html/js),
-                          call page (talk.html), shared/recorder.js, shared/video.js
+                          call page (talk.html), profile (person.html/js), training session (train.html/js),
+                          shared/recorder.js, shared/video.js
 ```
 
 ## How the demo works (short version)
 
+0. **Profiles** (`lib/people.js`, stored in `DATA_DIR/people/`). Two kinds, both with a growing **Life Story**
+   (entries by topic, plus a Claude-written summary):
+   - **Loved one** (`kind: "lovedOne"`): the person with dementia an AI version is for (Mom, Dad, a husband…). Made
+     first, with a short form at `/people/new`. Subscriptions will attach here (`plan`, "founding" for now).
+   - **You** (`kind: "self"`): one per user. Your personality and memories. Every AI version you make speaks from it,
+     so it carries across all of them.
+   - An AI version has `selfId` and `lovedOneIds` (it can be for several loved ones; the call page asks who's calling,
+     `/talk/:id?for=<lovedOneId>`).
+   - **Training sessions** (`/people/:id/train`): Claude interviews you (about yourself, or about your loved one), files
+     each answer as entries, and asks the next question aimed at empty topics. Typed or spoken answers.
+   - **Calls teach too:** when a call ends, the transcript is sent and anything new the loved one shared is filed in
+     their Life Story, marked "from a call" (it may be inaccurate, and the prompt says so).
+   - AI versions made before profiles existed were converted at startup (`migrateToProfiles` in `server.js`).
 1. **Capture** (`/create`): consent → **one video** (read a script for 30–90 s, then sit still for 30 s; recorded in the browser
    or uploaded from a phone) → stories and speaking style.
 2. **Clone**, all from that one video:
@@ -131,6 +147,10 @@ when it stops the old container on each deploy. Through npm, that showed up as a
 - **Clerk sign-in and the admin dashboard are built and tested with fakes, not yet with a real Clerk app.** The first
   real run should check: sign-up/sign-in on /sign-in, an admin email gets /admin, a normal user sees only their own
   AI versions, and the account menu shows. AI versions made before sign-in have no owner: assign them in /admin.
+- **Profiles and Life Stories** are built and tested with mocks (fake Claude answers), not yet with real Claude. The
+  first real run should check that the training interviewer asks good, varied questions and files clean entries,
+  and that a call adds sensible "from a call" entries. Admins can open any profile by URL but the admin dashboard
+  doesn't list profiles yet. Billing per loved one isn't built (only `plan.status`).
 - **Spending** (/admin → Spending): the app meters every paid call itself (Claude tokens per model, ElevenLabs characters,
   transcription seconds and voice clones, Anam/Tavus/Simli face minutes from the call page's heartbeat, avatar and face
   trainings) and prices it with rates an admin can edit (stored in `DATA_DIR/usage/rates.json`; defaults are guesses

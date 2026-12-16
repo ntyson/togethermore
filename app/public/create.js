@@ -16,6 +16,19 @@ import { startAuth } from "/build/auth.js";
 const me = await startAuth();
 const cfg = await fetch("/api/config").then((r) => r.json());
 
+// Every AI version is for someone: make a loved-one profile first if there isn't one.
+const people = await fetch("/api/people").then((r) => r.json());
+if (!people.lovedOnes.length) location.replace("/people/new?then=create");
+const wanted = new URLSearchParams(location.search).get("for");
+document.getElementById("forWho").innerHTML = people.lovedOnes
+  .map((p) => `<label><input type="checkbox" name="lovedOneIds" value="${p.id}" ${p.id === wanted || people.lovedOnes.length === 1 ? "checked" : ""}><span>${p.label.replace(/[&<>"']/g, "")}</span></label>`)
+  .join("");
+// Your name and how you talk come from your profile (shared by all your AI versions).
+document.getElementById("form").elements.name.value = people.self.name || "";
+document.getElementById("form").elements.speakingStyle.value = people.self.speakingStyle || "";
+const chosen = () => [...document.querySelectorAll('input[name="lovedOneIds"]:checked')].map((x) => x.value);
+const chosenLabels = () => chosen().map((id) => people.lovedOnes.find((p) => p.id === id)?.label).filter(Boolean);
+
 // ---------- Step navigation ----------
 function show(i) {
   state.step = i;
@@ -58,7 +71,7 @@ function validate(i) {
   }
   if (i === 2) {
     need(v("name").length >= 1, "name", "Your name is required.");
-    need(v("lovedOneName").length >= 1, "lovedOneName", "Who will they be talking to?");
+    need(chosen().length >= 1, "lovedOneIds", "Choose who this AI version is for.");
   }
   return ok;
 }
@@ -300,8 +313,8 @@ function renderSummary() {
   document.getElementById("summary").innerHTML = `
     <div style="display:flex;gap:16px;align-items:center">
       <img src="${stillUrl}" alt="" style="width:84px;height:84px;object-fit:cover;border-radius:14px">
-      <div><h3 style="font-size:22px">${esc(v("name"))}${v("relationship") ? `, ${esc(v("relationship"))}` : ""}</h3>
-      <p class="muted">Will talk with ${esc(v("lovedOneName"))} · ${Math.round(state.voiceSeconds)}s of talking · ${state.width}×${state.height} video (${(state.video.size / 1e6).toFixed(0)} MB)</p></div>
+      <div><h3 style="font-size:22px">${esc(v("name"))}</h3>
+      <p class="muted">For ${esc(chosenLabels().join(", "))} · ${Math.round(state.voiceSeconds)}s of talking · ${state.width}×${state.height} video (${(state.video.size / 1e6).toFixed(0)} MB)</p></div>
     </div>`;
   const lines = ["Your voice will be ready in a few seconds."];
   if (cfg.hasAnam) lines.push("Your quick face will be ready in about a minute.");
@@ -335,7 +348,8 @@ form.addEventListener("submit", async (e) => {
   bar.hidden = false;
 
   const fd = new FormData();
-  for (const n of ["consentName", "name", "relationship", "lovedOneName", "lovedOneRelationship", "speakingStyle", "stories", "topics", "avoid"]) {
+  for (const id of chosen()) fd.append("lovedOneIds", id);
+  for (const n of ["consentName", "name", "speakingStyle", "stories"]) {
     fd.append(n, (form.elements[n]?.value || "").trim());
   }
   fd.append("consent", form.elements.consent.checked ? "yes" : "no");
@@ -354,7 +368,7 @@ form.addEventListener("submit", async (e) => {
       if (p >= 1) label.textContent = "Cloning your voice…";
     });
     stopCamera();
-    location.href = `/talk/${body.id}`;
+    location.href = `/talk/${body.id}?for=${chosen()[0]}`;
   } catch (ex) {
     err.textContent = ex.message;
     err.hidden = false;

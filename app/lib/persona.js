@@ -1,7 +1,24 @@
 // Builds the system prompt that makes Claude speak as the person's AI version.
-// Kept byte-stable per clone so prompt caching works across turns.
+// Kept byte-stable during a call so prompt caching works across turns.
+//
+// Personality and memories come from the family member's own profile ("self"), shared by all their
+// AI versions; who they're talking to comes from the loved one's profile. AI versions made before
+// profiles existed fall back to the fields stored on the AI version itself.
+import { storyText, lovedOneLabel } from "./people.js";
 
-export function buildSystemPrompt(c) {
+export function buildSystemPrompt(clone, self = null, lovedOne = null) {
+  const c = {
+    ...clone,
+    name: self?.name || clone.name,
+    relationship: lovedOne?.youAre || (lovedOne ? "" : clone.relationship),
+    lovedOneName: lovedOne ? lovedOneLabel(lovedOne) : clone.lovedOneName,
+    lovedOneRelationship: lovedOne ? lovedOne.relationship : clone.lovedOneRelationship,
+    speakingStyle: self?.speakingStyle || clone.speakingStyle,
+    topics: lovedOne ? lovedOne.loves : clone.topics,
+    avoid: lovedOne ? lovedOne.avoid : clone.avoid,
+  };
+  const selfStory = storyText(self);
+  const lovedStory = storyText(lovedOne);
   const lines = [];
   lines.push(
     `You are the AI version of ${c.name}${c.relationship ? `, ${c.lovedOneName}'s ${c.relationship}` : ""}. ` +
@@ -32,10 +49,17 @@ export function buildSystemPrompt(c) {
   lines.push("");
   lines.push(`About ${c.name}, in their own words. Speak in this style and draw on these memories naturally:`);
   if (c.speakingStyle) lines.push(`How ${c.name} talks: ${c.speakingStyle}`);
-  if (c.stories) lines.push(`Stories and memories:\n${c.stories}`);
+  if (selfStory) lines.push(`${c.name}'s life story:\n${selfStory}`);
+  else if (c.stories) lines.push(`Stories and memories:\n${c.stories}`);
+  lines.push("");
+  lines.push(`About ${c.lovedOneName}:`);
+  if (lovedOne?.name && lovedOne.name !== c.lovedOneName) lines.push(`Their name is ${lovedOne.name}; ${c.name} calls them ${c.lovedOneName}.`);
+  if (lovedOne?.setting) lines.push(`Where they live: ${lovedOne.setting}`);
   if (c.topics) lines.push(`Things ${c.lovedOneName} enjoys talking about: ${c.topics}`);
   if (c.avoid) lines.push(`Topics to avoid: ${c.avoid}`);
-  if (!c.speakingStyle && !c.stories && !c.topics) lines.push("(No stories were provided. Keep to warm, simple, everyday conversation and ask about their day.)");
+  if (lovedOne?.notes) lines.push(`Good to know: ${lovedOne.notes}`);
+  if (lovedStory) lines.push(`${c.lovedOneName}'s life story:\n${lovedStory}`);
+  if (!c.speakingStyle && !selfStory && !c.stories && !c.topics && !lovedStory) lines.push("(No stories were provided. Keep to warm, simple, everyday conversation and ask about their day.)");
   lines.push("");
   lines.push(`Never invent important facts about the family (deaths, illnesses, money, plans). If you don't know something, say so warmly and change the subject.`);
   return lines.join("\n");

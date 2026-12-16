@@ -33,6 +33,9 @@ let vad = null;
 let face = null; // the active renderer
 let inCall = false;
 let history = [];
+let learnedUpTo = 0; // history already sent to be filed in the loved one's Life Story
+let lovedOne = null; // which loved one is on this call (an AI version can be for several)
+const wantedLovedOne = new URLSearchParams(location.search).get("for");
 let busy = false; // a turn is being processed or spoken
 let muted = false;
 let playbackEndsAt = 0;
@@ -195,6 +198,32 @@ class TavusRenderer {
 
 const RENDERERS = { voice: VoiceRenderer, simli: SimliRenderer, anam: AnamRenderer, tavus: TavusRenderer };
 
+// "You're joining as Mom", with a picker when this AI version is for more than one loved one.
+function renderJoiningAs() {
+  const name = lovedOne?.label || clone.lovedOneName;
+  const many = (clone.lovedOnes || []).length > 1;
+  el.subtitle.innerHTML = many
+    ? `You're joining as <select id="joinAs" class="join-as">${clone.lovedOnes.map((p) => `<option value="${p.id}" ${p.id === lovedOne.id ? "selected" : ""}>${esc(p.label)}</option>`).join("")}</select>. Allow the microphone when asked.`
+    : `You're joining as ${esc(name)}. Allow the microphone when asked.`;
+  document.getElementById("joinAs")?.addEventListener("change", (e) => {
+    lovedOne = clone.lovedOnes.find((p) => p.id === e.target.value) || lovedOne;
+    history = []; // a different person: start a fresh conversation
+    learnedUpTo = 0;
+    const url = new URL(location.href);
+    url.searchParams.set("for", lovedOne.id);
+    window.history.replaceState(null, "", url);
+  });
+}
+
+// After a call, send the new part of the conversation so what the loved one shared is remembered.
+function sendForLearning() {
+  const fresh = history.slice(learnedUpTo);
+  if (!lovedOne || fresh.filter((m) => m.role === "user").length < 2) return;
+  learnedUpTo = history.length;
+  const body = new Blob([JSON.stringify({ lovedOneId: lovedOne.id, transcript: fresh })], { type: "application/json" });
+  navigator.sendBeacon?.(`/api/clones/${id}/calls`, body);
+}
+
 // ---------- Load + face progress ----------
 async function load() {
   const res = await fetch(`/api/clones/${id}`);
@@ -207,7 +236,8 @@ async function load() {
   el.photo.src = clone.photoUrl;
   el.who.innerHTML = `<span class="dot dot--ok"></span>${esc(clone.name)} · AI version`;
   el.title.textContent = `Call ${clone.name}`;
-  el.subtitle.textContent = `You're joining as ${clone.lovedOneName}. Allow the microphone when asked.`;
+  lovedOne = clone.lovedOnes?.find((p) => p.id === wantedLovedOne) || clone.lovedOnes?.[0] || null;
+  renderJoiningAs();
   el.start.hidden = false;
   el.notes.textContent = "Voice cloned with ElevenLabs · conversation by Claude · live face by Tavus or Anam. Not medical advice.";
   renderProgress();
@@ -515,9 +545,10 @@ async function runTurn(kind, wav) {
     body.append("audio", wav, "turn.wav");
     body.append("history", JSON.stringify(history));
     if (tavusConversationId) body.append("tavusConversationId", tavusConversationId);
+    if (lovedOne) body.append("lovedOneId", lovedOne.id);
   } else {
     headers = { "Content-Type": "application/json" };
-    body = JSON.stringify({ tavusConversationId });
+    body = JSON.stringify({ tavusConversationId, lovedOneId: lovedOne?.id });
   }
 
   let userText = null;
@@ -532,7 +563,7 @@ async function runTurn(kind, wav) {
     for await (const msg of ndjson(res.body)) {
       if (msg.type === "transcript") {
         userText = msg.text;
-        if (userText) addLog(clone.lovedOneName, userText, true);
+        if (userText) addLog(lovedOne?.label || clone.lovedOneName, userText, true);
       } else if (msg.type === "text") {
         if (msg.reset) reply = "";
         reply += msg.delta;
@@ -599,7 +630,10 @@ el.mute.addEventListener("click", () => {
 });
 el.end.addEventListener("click", () => endCall());
 addEventListener("pagehide", () => {
-  if (inCall) face?.stop();
+  if (inCall) {
+    face?.stop();
+    sendForLearning();
+  }
 });
 
 async function endCall(message) {
@@ -614,6 +648,7 @@ async function endCall(message) {
     await face?.stop();
   } catch {}
   face = mic = vad = null;
+  sendForLearning();
   speaking(false);
   el.controls.hidden = true;
   el.overlay.hidden = false;
