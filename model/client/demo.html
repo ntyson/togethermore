@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TogetherMore Avatar — model demo</title>
+<style>
+  :root { --ink:#1d2433; --muted:#5b6475; --line:#e3e6ee; --accent:#2f6f5e; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.5 system-ui, -apple-system, Segoe UI, sans-serif; color: var(--ink); background: #f6f7fa; }
+  main { max-width: 980px; margin: 0 auto; padding: 28px 20px 60px; display: grid; gap: 20px; grid-template-columns: 1fr 1fr; }
+  h1 { grid-column: 1 / -1; margin: 0; font-size: 24px; }
+  section { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+  h2 { font-size: 16px; margin: 0 0 12px; }
+  label { display: block; font-size: 14px; color: var(--muted); margin: 10px 0 4px; }
+  input[type=text], input[type=password], select { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+  button { font: inherit; padding: 9px 14px; border-radius: 9px; border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; margin: 10px 8px 0 0; }
+  button.secondary { background: #fff; color: var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
+  .stage { position: relative; aspect-ratio: 1; background: #10141c; border-radius: 14px; overflow: hidden; }
+  .stage video, .stage img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .stage img { position: absolute; inset: 0; }
+  .chip { position: absolute; left: 12px; top: 12px; background: rgba(0,0,0,.55); color: #fff; border-radius: 99px; padding: 3px 10px; font-size: 13px; }
+  #log { font: 12px/1.5 ui-monospace, Menlo, monospace; color: var(--muted); white-space: pre-wrap; max-height: 160px; overflow: auto; }
+  @media (max-width: 760px) { main { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>TogetherMore Avatar — model demo</h1>
+  <section>
+    <h2>1. Create an avatar</h2>
+    <label>API key (only if the server sets TMAVATAR_API_KEY)</label>
+    <input id="key" type="password" autocomplete="off">
+    <label>Photo (head and shoulders, facing the camera)</label>
+    <input id="photo" type="file" accept="image/*">
+    <label>Optional capture video (adds the person's speaking style)</label>
+    <input id="video" type="file" accept="video/*">
+    <button id="create">Create avatar</button>
+    <h2 style="margin-top:22px">2. Call</h2>
+    <label>Transport</label>
+    <select id="transport"><option value="auto">Auto (WebRTC, else WebSocket)</option><option value="webrtc">WebRTC</option><option value="ws">WebSocket</option></select>
+    <label>Demeanour</label>
+    <select id="emotion"><option value="">Follow the voice</option><option value="happy">Warm / smiling</option><option value="neutral">Neutral</option></select>
+    <label>Head movement</label>
+    <select id="calm"><option value="1">Natural</option><option value="0.6">Calm</option><option value="1.4">Lively</option></select>
+    <button id="start" disabled>Start call</button>
+    <button id="stop" class="secondary" disabled>End</button>
+  </section>
+  <section>
+    <div class="stage"><img id="portrait" alt="" hidden><video id="avatar" playsinline autoplay></video><span class="chip" id="chip">Not connected</span></div>
+    <h2 style="margin-top:16px">3. Make it talk</h2>
+    <label>Say an audio file (wav/mp3)</label>
+    <input id="speech" type="file" accept="audio/*" disabled>
+    <button id="mic" class="secondary" disabled>Lip-sync my microphone</button>
+    <button id="interrupt" class="secondary" disabled>Interrupt</button>
+    <div id="log"></div>
+  </section>
+</main>
+<script type="module">
+import { TMAvatarClient, audioBufferToPcm16, floatToPcm16 } from "/client/tmavatar-client.js";
+const $ = (id) => document.getElementById(id);
+let identity = null, client = null, micStop = null;
+const log = (m) => { $("log").textContent = `${new Date().toLocaleTimeString()} ${m}\n` + $("log").textContent; };
+const headers = () => ($("key").value ? { Authorization: `Bearer ${$("key").value}` } : {});
+
+$("create").onclick = async () => {
+  const photo = $("photo").files[0];
+  if (!photo) return log("Pick a photo first.");
+  const fd = new FormData();
+  fd.append("photo", photo);
+  if ($("video").files[0]) fd.append("video", $("video").files[0]);
+  $("create").disabled = true;
+  const res = await fetch("/v1/identities", { method: "POST", body: fd, headers: headers() });
+  const body = await res.json();
+  $("create").disabled = false;
+  if (!res.ok) return log(`Create failed: ${JSON.stringify(body)}`);
+  identity = body.id;
+  log(`Avatar ${identity} ready in ${body.ms} ms${body.has_style ? " (with speaking style)" : ""}.`);
+  const img = await fetch(`/v1/identities/${identity}/portrait.jpg`, { headers: headers() });
+  $("portrait").src = URL.createObjectURL(await img.blob());
+  $("portrait").hidden = false;
+  $("start").disabled = false;
+};
+
+$("start").onclick = async () => {
+  const options = { head_intensity: Number($("calm").value) };
+  if ($("emotion").value) options.emotion = $("emotion").value;
+  const res = await fetch("/v1/sessions", { method: "POST", headers: { ...headers(), "Content-Type": "application/json" }, body: JSON.stringify({ identity_id: identity, options }) });
+  const s = await res.json();
+  if (!res.ok) return log(`Session failed: ${JSON.stringify(s)}`);
+  client = new TMAvatarClient({ sessionId: s.session_id, token: s.session_token, videoElement: $("avatar"), transport: $("transport").value });
+  client.on("connected", (e) => { log(`Connected over ${e.transport}.`); $("chip").textContent = "Listening"; $("portrait").hidden = true; });
+  client.on("speaking", () => ($("chip").textContent = "Speaking"));
+  client.on("silent", () => ($("chip").textContent = "Listening"));
+  client.on("stats", (st) => log(`chunks=${st.chunks} gen=${st.gen_ms}ms underruns=${st.underruns} rollbacks=${st.rollbacks}`));
+  client.on("stop", () => { $("chip").textContent = "Ended"; log("Call ended."); });
+  await client.start();
+  for (const id of ["stop", "speech", "mic", "interrupt"]) $(id).disabled = false;
+};
+
+$("stop").onclick = async () => { micStop?.(); await client?.stop(); };
+$("interrupt").onclick = () => client?.ClearBuffer();
+
+$("speech").onchange = async () => {
+  const f = $("speech").files[0];
+  if (!f || !client) return;
+  const ctx = new AudioContext();
+  const pcm = await audioBufferToPcm16(await ctx.decodeAudioData(await f.arrayBuffer()));
+  ctx.close();
+  // Stream it like TTS does: faster than real time, in chunks.
+  for (let i = 0; i < pcm.length; i += 16000) {
+    client.sendAudioData(pcm.subarray(i, i + 16000));
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  log(`Sent ${(pcm.length / 32000).toFixed(1)} s of speech.`);
+};
+
+$("mic").onclick = async () => {
+  if (micStop) { micStop(); micStop = null; $("mic").textContent = "Lip-sync my microphone"; return; }
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  const ctx = new AudioContext({ sampleRate: 16000 });
+  const src = ctx.createMediaStreamSource(stream);
+  const proc = ctx.createScriptProcessor(1024, 1, 1);
+  proc.onaudioprocess = (e) => client?.sendAudioData(floatToPcm16(e.inputBuffer.getChannelData(0)));
+  src.connect(proc); proc.connect(ctx.destination);
+  micStop = () => { proc.disconnect(); src.disconnect(); stream.getTracks().forEach((t) => t.stop()); ctx.close(); };
+  $("mic").textContent = "Stop microphone";
+  log("Mic → avatar: it now mouths what you say (your voice comes back through it).");
+};
+</script>
+</body>
+</html>

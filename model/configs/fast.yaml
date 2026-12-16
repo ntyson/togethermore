@@ -1,0 +1,16 @@
+# Low-latency, high-concurrency profile: smaller chunks and a lighter renderer (256 px output).
+extends: base.yaml
+name: fast
+renderer:
+  input_size: 256
+  output_size: 256
+  gen_channels: 192
+  gen_res_blocks: 4
+animator:
+  dim: 384
+  depth: 8
+  heads: 6
+  chunk: 4
+  ctx_chunks: 16
+  train_chunks: 16
+  steps: 4

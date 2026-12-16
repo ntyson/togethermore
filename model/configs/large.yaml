@@ -1,0 +1,19 @@
+# Flagship quality: bigger generator and animator, 512 px encoders and output. Needs an H100/A100 class GPU per few streams.
+extends: base.yaml
+name: large
+renderer:
+  input_size: 512
+  output_size: 512
+  num_kp: 32
+  exp_latent_dim: 64
+  app_channels: 96
+  feat_c: 32
+  feat_d: 16
+  gen_channels: 384
+  gen_res_blocks: 8
+animator:
+  dim: 768
+  depth: 16
+  heads: 12
+  steps: 8
+  cfg_audio: 1.5

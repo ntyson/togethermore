@@ -1,0 +1,38 @@
+# For CPU tests and the synthetic toy run only. Not a quality setting.
+name: tiny
+audio:
+  token_dim: 64
+  dim: 64
+renderer:
+  input_size: 64
+  output_size: 64
+  num_kp: 10
+  exp_latent_dim: 8
+  app_channels: 16
+  feat_c: 8
+  feat_d: 4
+  app_res3d: 1
+  mot_channels: [16, 32, 64, 128]
+  dm_compress: 2
+  dm_channels: 16
+  dm_max_channels: 64
+  dm_blocks: 2
+  dm_scale: 1.0
+  gen_channels: 48
+  spade_hidden: 32
+  gen_res_blocks: 2
+  gen_min_channels: 16
+animator:
+  dim: 128
+  depth: 3
+  heads: 4
+  chunk: 4
+  ctx_chunks: 4
+  train_chunks: 6
+  style_tokens: 2
+  style_depth: 1
+  style_frames: 40
+  steps: 4
+sync:
+  dim: 64
+  hidden: 128

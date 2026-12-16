@@ -1,0 +1,9 @@
+# Production default: 256 px encoders, 512 px output, ~25 fps per stream with room for several streams per GPU.
+name: base
+renderer:
+  input_size: 256
+  output_size: 512
+animator:
+  dim: 512
+  depth: 10
+  chunk: 8

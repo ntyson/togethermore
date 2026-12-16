@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/
+.pytest_cache/
+# Training outputs, datasets and weights stay out of git (keep them in object storage).
+/runs/
+/datasets/
+/checkpoints/
+/outputs/
+*.pt
+*.pth
+*.safetensors
