@@ -20,8 +20,14 @@
     .cam video, .cam img { width: 100%; height: 100%; object-fit: cover; }
     .cam video { transform: scaleX(-1); }
     .cam .guide { position: absolute; inset: 8% 18% 0; border: 2px dashed rgba(255,255,255,.35); border-bottom: 0; border-radius: 50% 50% 0 0 / 30% 30% 0 0; pointer-events: none; }
-    .photo-row { display: grid; grid-template-columns: minmax(0, 420px) 1fr; gap: 28px; align-items: start; }
-    @media (max-width: 760px) { .photo-row { grid-template-columns: 1fr; } }
+    .video-row { display: grid; grid-template-columns: minmax(0, 640px) 1fr; gap: 28px; align-items: start; }
+    @media (max-width: 900px) { .video-row { grid-template-columns: 1fr; } }
+    .cam--wide { aspect-ratio: 16 / 9; max-width: 640px; }
+    .cam--wide .guide { inset: 10% 32% 0; }
+    #reviewVideo { transform: none; background: #000; object-fit: contain; }
+    .phase { position: absolute; left: 12px; right: 12px; bottom: 12px; display: grid; gap: 4px; padding: 12px 14px; border-radius: 14px;
+      background: rgba(0,0,0,.6); backdrop-filter: blur(8px); text-align: center; }
+    .phase b { font-size: 20px; }
     .tips { display: grid; gap: 10px; padding: 0; margin: 0; list-style: none; }
     .tips li::before { content: "✓  "; color: var(--ok); font-weight: 700; }
     .script { font-size: 20px; line-height: 1.7; max-height: 320px; overflow: auto; }
@@ -49,7 +55,7 @@
     </header>
 
     <ol class="steps" id="steps">
-      <li>1. Consent</li><li>2. Photo</li><li>3. Voice</li><li>4. About you</li><li>5. Create</li>
+      <li>1. Consent</li><li>2. Video</li><li>3. About you</li><li>4. Create</li>
     </ol>
 
     <form id="form" novalidate>
@@ -57,48 +63,37 @@
       <section class="step" data-step="0">
         <h2>First, your permission.</h2>
         <div class="card" style="display:grid;gap:14px">
-          <p>TogetherMore will use your photo, your recorded voice and the stories you share to create an AI version of you that can talk with your loved one on video calls.</p>
-          <p class="muted">Your voice is cloned with ElevenLabs, your face is generated with Simli, and conversations are powered by Claude from Anthropic. You can delete your AI version at any time, which also deletes the cloned voice and face from those services.</p>
-          <label class="check"><input type="checkbox" name="consent" value="yes"><span>I am the person in the photo and the voice recording, I'm at least 18, and I agree to create an AI version of myself for this purpose.</span></label>
+          <p>TogetherMore will use a short video of you, your voice and the stories you share to create an AI version of you that can talk with your loved one on video calls.</p>
+          <p class="muted">Your voice is cloned with ElevenLabs, your face is generated with Anam and Tavus, and conversations are powered by Claude from Anthropic. You can delete your AI version at any time, which also deletes the cloned voice and faces from those services.</p>
+          <label class="check"><input type="checkbox" name="consent" value="yes"><span>I am the person in the video, I'm at least 18, and I agree to create an AI version of myself for this purpose.</span></label>
           <label class="field"><span>Type your full name to confirm</span><input name="consentName" autocomplete="name"><small class="err" data-err="consentName"></small></label>
           <small class="err" data-err="consent" style="color:var(--bad)"></small>
         </div>
         <div class="actions"><span></span><button class="btn btn--brand" type="button" data-next>Continue →</button></div>
       </section>
 
-      <!-- 2. Photo -->
+      <!-- 2. Video -->
       <section class="step" data-step="1" hidden>
-        <h2>Take a photo.</h2>
-        <div class="photo-row">
-          <div class="cam" id="cam">
+        <h2>Record one short video.</h2>
+        <p class="muted">About 90 seconds. First you read a short script out loud, then you sit still for 30 seconds. This one recording creates your voice and both of your faces.</p>
+        <div class="video-row">
+          <div class="cam cam--wide" id="cam">
             <video id="camVideo" autoplay playsinline muted></video>
-            <img id="photoPreview" alt="Your photo" hidden>
+            <video id="reviewVideo" playsinline controls hidden></video>
             <div class="guide" id="guide"></div>
+            <div class="phase" id="phase" hidden><b id="phaseTitle"></b><span id="phaseText"></span></div>
           </div>
-          <div style="display:grid;gap:18px">
+          <div style="display:grid;gap:16px;align-content:start">
             <ul class="tips">
-              <li>Waist up, facing the camera, shoulders square</li>
-              <li>Even, soft light on your face. No strong shadows</li>
-              <li>Neutral, relaxed expression with your mouth closed</li>
-              <li>Hands visible and resting, no hats or sunglasses</li>
+              <li>Quiet room, soft even light on your face</li>
+              <li>Camera at eye level, about an arm's length away</li>
+              <li>Head, shoulders and upper chest in frame</li>
+              <li>Keep still. No hand gestures or big head turns</li>
             </ul>
-            <div style="display:flex;gap:10px;flex-wrap:wrap">
-              <button class="btn btn--light" type="button" id="snap">📸 Take photo</button>
-              <button class="btn btn--ghost" type="button" id="retake" hidden>Retake</button>
-              <label class="btn btn--ghost">Upload instead<input type="file" accept="image/jpeg,image/png,image/webp" id="upload" hidden></label>
-            </div>
-            <p class="muted small" id="camMsg"></p>
-            <small class="err" data-err="photo" style="color:var(--bad)"></small>
+            <p class="small" id="camRes"></p>
           </div>
         </div>
-        <div class="actions"><button class="btn btn--ghost" type="button" data-back>← Back</button><button class="btn btn--brand" type="button" data-next>Continue →</button></div>
-      </section>
-
-      <!-- 3. Voice -->
-      <section class="step" data-step="2" hidden>
-        <h2>Now, your voice.</h2>
-        <p class="muted">Find a quiet room. Read this out loud in your normal, relaxed voice, the way you'd talk to your loved one. Aim for about a minute (at least 30 seconds).</p>
-        <div class="card script" id="script"></div>
+        <div class="card script" id="script" hidden></div>
         <div class="card rec">
           <div class="rec__row">
             <button class="recbtn" type="button" id="recBtn" aria-label="Start recording"><span></span></button>
@@ -107,15 +102,19 @@
               <div class="meter"><span id="level"></span></div>
               <small class="muted" id="recMsg">Tap the red button to start recording.</small>
             </div>
+            <button class="btn btn--light" type="button" id="stillBtn" hidden>I'm done talking →</button>
           </div>
-          <audio id="playback" controls hidden style="width:100%"></audio>
-          <small class="err" data-err="voice" style="color:var(--bad)"></small>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+            <label class="btn btn--ghost btn--sm">Upload a video instead<input type="file" accept="video/mp4,video/webm,video/quicktime" id="upload" hidden></label>
+            <small class="muted">Best quality: record on a phone or a 1080p webcam (talk for 30+ seconds, then sit still for 30), then upload it.</small>
+          </div>
+          <small class="err" data-err="video" style="color:var(--bad)"></small>
         </div>
         <div class="actions"><button class="btn btn--ghost" type="button" data-back>← Back</button><button class="btn btn--brand" type="button" data-next>Continue →</button></div>
       </section>
 
       <!-- 4. About -->
-      <section class="step" data-step="3" hidden>
+      <section class="step" data-step="2" hidden>
         <h2>Tell us about you two.</h2>
         <div class="card" style="display:grid;gap:16px">
           <div class="grid2">
@@ -140,7 +139,7 @@
       </section>
 
       <!-- 5. Create -->
-      <section class="step" data-step="4" hidden>
+      <section class="step" data-step="3" hidden>
         <h2>Ready to create your AI version.</h2>
         <div class="card" style="display:grid;gap:12px" id="summary"></div>
         <div class="notice" id="faceNote" hidden></div>
@@ -149,6 +148,7 @@
           <button class="btn btn--ghost" type="button" data-back>← Back</button>
           <button class="btn btn--brand btn--lg" type="submit" id="submit"><span id="submitLabel">Create my AI version</span><span class="spinner" id="submitSpin" hidden></span></button>
         </div>
+        <div class="meter" id="uploadBar" hidden><span id="uploadFill"></span></div>
       </section>
     </form>
   </div>

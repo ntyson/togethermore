@@ -18,10 +18,14 @@ export class Mic {
     this.level = 0;
   }
 
-  async open() {
-    this.stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
-    });
+  // Pass an existing stream (e.g. the camera's) to tap its audio instead of opening the mic again.
+  async open(stream = null) {
+    this.ownsStream = !stream;
+    this.stream =
+      stream ||
+      (await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+      }));
     this.ctx = new (window.AudioContext || window.webkitAudioContext)();
     const url = URL.createObjectURL(new Blob([WORKLET], { type: "application/javascript" }));
     await this.ctx.audioWorklet.addModule(url);
@@ -53,7 +57,7 @@ export class Mic {
   }
 
   close() {
-    this.stream?.getTracks().forEach((t) => t.stop());
+    if (this.ownsStream) this.stream?.getTracks().forEach((t) => t.stop());
     this.ctx?.close();
   }
 }
