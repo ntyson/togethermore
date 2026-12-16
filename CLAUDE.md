@@ -22,8 +22,12 @@ Both deploy from the **`main`** branch of GitHub `ntyson/togethermore`, as two s
 **"TogetherMore"** (environment `production`). **Every push to `main` redeploys both.** Railway is connected through its GitHub
 integration. There is no Railway CLI or token in our dev sessions, so deploys only happen by pushing to `main`.
 
-- Demo URL: https://app-production-cdb495f1.up.railway.app. It's password-protected with browser basic auth; any username
-  works, and the password is the `DEMO_PASSWORD` Railway variable.
+- Demo URL: https://app-production-cdb495f1.up.railway.app.
+- **Sign-in (Clerk):** once `CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY` are set, people sign in at `/sign-in`. Each
+  user sees and calls only their own AI versions (at most `MAX_AI_VERSIONS_PER_USER`, default 3). People whose
+  **verified** email is in `ADMIN_EMAILS` (comma-separated) are admins: they get `/admin` and can open any AI version.
+  Without Clerk keys the demo falls back to the old shared browser password (`DEMO_PASSWORD`). With neither, there's no
+  sign-in at all; that's for local development only.
 - Site: the Railway service for the repo root. Check its custom domain in Railway → Settings → Networking.
 
 ## Folder map
@@ -45,6 +49,7 @@ integration. There is no Railway CLI or token in our dev sessions, so deploys on
     ├── server.js         Express: API, video upload, face sessions, streaming turns (NDJSON)
     ├── railway.json      build bundle → start; health check /healthz
     ├── lib/
+    │   ├── auth.js       Clerk sign-in, ADMIN_EMAILS, who may see which AI version (falls back to DEMO_PASSWORD)
     │   ├── faces.js      two-stage face pipeline (Anam quick face + Tavus HD face), picks the best ready face
     │   ├── tavus.js      Tavus Phoenix-4.5 face, echo PAL, conversations, EchoStream (server → Tavus audio)
     │   ├── anam.js       Anam Cara-4 avatar + audio-passthrough session tokens
@@ -53,8 +58,12 @@ integration. There is no Railway CLI or token in our dev sessions, so deploys on
     │   ├── persona.js    Claude system prompt for the AI version (dementia-appropriate rules live here)
     │   ├── sentences.js  sentence splitter for low-latency speech
     │   └── store.js      JSON-file storage in DATA_DIR (clones/, uploads/), locked patch()
-    ├── client/talk.js    call page source (renderers: tavus / anam / simli / voice) → bundled to public/build/talk.js
-    └── public/           create wizard (create.html/js), call page (talk.html), shared/recorder.js, shared/video.js
+    ├── client/           browser sources, bundled by esbuild into public/build/
+    │   ├── auth.js       loads Clerk, adds the session token to /api calls, account menu; every page calls startAuth()
+    │   ├── admin.js      admin dashboard: users (block, delete), all AI versions and assets, owners, retries
+    │   └── talk.js       call page (renderers: tavus / anam / simli / voice)
+    └── public/           home (index.html), sign-in (auth.html), admin.html, create wizard (create.html/js),
+                          call page (talk.html), shared/recorder.js, shared/video.js
 ```
 
 ## How the demo works (short version)
@@ -76,7 +85,7 @@ integration. There is no Railway CLI or token in our dev sessions, so deploys on
 
 | Service | Variables |
 | --- | --- |
-| Demo (`/app`) | `ANTHROPIC_API_KEY`, `ELEVENLABS_API_KEY`, `ANAM_API_KEY`, `TAVUS_API_KEY`, `DEMO_PASSWORD`, `DATA_DIR=/data` (optional: `SIMLI_API_KEY`, `PUBLIC_URL`, `CLAUDE_MODEL`, `ANAM_AVATAR_MODEL`) |
+| Demo (`/app`) | `ANTHROPIC_API_KEY`, `ELEVENLABS_API_KEY`, `ANAM_API_KEY`, `TAVUS_API_KEY`, `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `ADMIN_EMAILS`, `DATA_DIR=/data` (optional: `MAX_AI_VERSIONS_PER_USER`, `DEMO_PASSWORD` (used only without Clerk), `SIMLI_API_KEY`, `PUBLIC_URL`, `CLAUDE_MODEL`, `ANAM_AVATAR_MODEL`) |
 | Site (`/`) | none needed |
 
 The demo service needs a **volume mounted at `/data`** so AI versions survive redeploys. Both services are started directly with `node`
@@ -103,7 +112,13 @@ when it stops the old container on each deploy. Through npm, that showed up as a
 - The demo has **no automated test suite**. We test with the real server pointed at local mock APIs via
   `ELEVENLABS_BASE_URL`, `ANTHROPIC_BASE_URL`, `TAVUS_BASE_URL` and `ANAM_BASE_URL`, plus headless Chromium
   (`--use-fake-device-for-media-stream`) for the wizard and call page. The real keys aren't available in dev sessions.
-- After changing `app/client/talk.js`, run `npm run build` in `app/` (Railway also runs it on deploy via `prestart`).
+- After changing anything in `app/client/`, run `npm run build` in `app/`. Railway runs it in the build step.
+- Every API route checks sign-in on the server (`lib/auth.js`). `/api/clones/:id/*` routes go through `app.param("id")`,
+  which returns 404 unless the user owns the AI version or is an admin. New routes must keep using `:id` (or check
+  `canAccess` themselves). `/healthz`, `/media/*` (Tavus' download) and `/api/auth/config` are the only public paths.
+- To test Clerk mode without real keys, set `CLERK_JWT_KEY` (a test RSA public key) and `CLERK_API_URL` (a fake users
+  API). Then mint RS256 session tokens whose header includes `cat: "cl_B7d4PD111AAA"`. The Clerk UI itself can't load in
+  dev sessions, because Clerk's hosts aren't on the network allowlist.
 - Keep `public/terms.html` and `public/privacy.html` text as-is unless the user supplies new legal text.
 - Product decisions on record: if the loved one sincerely asks, the AI version says it's an AI. It gives no medical advice.
   It never corrects or quizzes the loved one. All of this is in `app/lib/persona.js`.
@@ -112,6 +127,9 @@ when it stops the old container on each deploy. Through npm, that showed up as a
 
 - The marketing site is live on Railway from `main`.
 - The demo is live on Railway. Voice and Claude are confirmed working there.
+- **Clerk sign-in and the admin dashboard are built and tested with fakes, not yet with a real Clerk app.** The first
+  real run should check: sign-up/sign-in on /sign-in, an admin email gets /admin, a normal user sees only their own
+  AI versions, and the account menu shows. AI versions made before sign-in have no owner: assign them in /admin.
 - **Debugging a call:** open `/api/clones/<id>/selftest` on the demo. It runs voice → speech-to-text → Claude on their own and
   prints which step fails and why. The call page also shows the reason in small print when a turn isn't understood.
 - **HD face failed** (e.g. Tavus billing)? The call page shows **Retry HD face**. It reuses the kept training video, or asks

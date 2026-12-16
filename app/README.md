@@ -63,18 +63,34 @@ from `localhost`. Set `PUBLIC_URL` to a public tunnel URL if you want to test th
 1. In the Railway project, click **+ New → GitHub Repo** and pick `ntyson/togethermore` again.
 2. In the new service, go to **Settings → Source → Root Directory** and set it to `/app`. Railway then uses `app/railway.json`,
    which builds the browser bundle, starts the server and health-checks `/healthz`.
-3. Under **Variables**, add `ANTHROPIC_API_KEY`, `ELEVENLABS_API_KEY`, `ANAM_API_KEY`, `TAVUS_API_KEY`, `DEMO_PASSWORD` and
-   `DATA_DIR=/data`.
+3. Under **Variables**, add `ANTHROPIC_API_KEY`, `ELEVENLABS_API_KEY`, `ANAM_API_KEY`, `TAVUS_API_KEY`,
+   `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `ADMIN_EMAILS` and `DATA_DIR=/data`. (See "Accounts and admins" below.)
 4. **Right-click the service → Attach volume**, mounted at `/data`, so AI versions (and training videos waiting for Tavus) survive redeploys.
 5. Under **Settings → Networking**, click **Generate Domain**. The server builds the video link for Tavus from Railway's
    `RAILWAY_PUBLIC_DOMAIN`. Set `PUBLIC_URL` if you use a custom domain.
+
+## Accounts and admins (Clerk)
+
+- **Sign-in:** Clerk. Create an application at dashboard.clerk.com, then copy its **Publishable key** and **Secret key** into
+  `CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY`. Pages are at `/sign-in` and `/sign-up`. The sign-in methods
+  (email, Google and so on) and who may sign up (anyone, invite-only, waitlist) are set in the Clerk dashboard.
+- **Admins:** `ADMIN_EMAILS` is a comma-separated list. Anyone whose **verified** email is on it is an admin. Admins get
+  `/admin`: every user (block or unblock, delete, optionally with their AI versions), every AI version with its voice,
+  faces, training video (watch or download), owner and consent, plus self-test, Retry HD and delete.
+- **Users** see only their own AI versions, and can make up to `MAX_AI_VERSIONS_PER_USER` (default 3; admins have no limit).
+- AI versions made before sign-in existed have **no owner**. Only admins see them until one is assigned in `/admin`.
+- Without the Clerk keys the demo falls back to the shared `DEMO_PASSWORD` browser prompt (everyone is an admin).
 
 ## Files
 
 | Path | What it does |
 | --- | --- |
+| `lib/auth.js` | Clerk sign-in middleware, `ADMIN_EMAILS`, ownership checks (`canAccess`), `DEMO_PASSWORD` fallback |
+| `client/auth.js` | Browser side of sign-in: loads Clerk, adds the session token to `/api` calls, account menu (bundled to `public/build/auth.js`) |
+| `client/admin.js`, `public/admin.html` | Admin dashboard |
+| `public/auth.html` | Sign-in and sign-up page |
 | `server.js` | Express server: API routes, consent capture, video upload, face sessions, streaming conversation turns (NDJSON) |
-| `lib/faces.js` | The two-stage face pipeline: starts the Anam and Tavus jobs, polls Tavus, picks the best face, deletes the video when done |
+| `lib/faces.js` | The two-stage face pipeline: starts the Anam and Tavus jobs, polls Tavus, picks the best face; deletes training videos after 7 days |
 | `lib/anam.js` | Anam: create/delete avatar, audio-passthrough session token |
 | `lib/tavus.js` | Tavus: create/poll/delete face, echo PAL, conversations, `EchoStream` (server → Tavus audio) |
 | `lib/simli.js` | Legacy Simli face (only used when Anam and Tavus are both unset) |
@@ -91,14 +107,23 @@ from `localhost`. Set `PUBLIC_URL` to a public tunnel URL if you want to test th
 
 | Route | Purpose |
 | --- | --- |
+| `GET /api/auth/config` | Public: sign-in mode and Clerk publishable key |
+| `GET /api/me` | The signed-in user, `isAdmin`, and how many AI versions they have / may have |
 | `GET /api/config` | Which keys are configured |
-| `GET /api/clones`, `GET /api/clones/:id` | List / fetch AI versions. Fetch also refreshes face status; the response has `faces` (progress) and `available` (faces usable now, best first) |
+| `GET /api/clones`, `GET /api/clones/:id` | List your AI versions / fetch one you own (admins: any). Fetch also refreshes face status; the response has `faces` (progress) and `available` (faces usable now, best first) |
 | `POST /api/clones` | Multipart: `video`, `photo` (still JPEG), `voice` (WAV), `videoWidth`, `videoHeight`, `consent=yes`, `consentName`, `name`, `relationship`, `lovedOneName`, `lovedOneRelationship`, `speakingStyle`, `stories`, `topics`, `avoid`. Returns after the voice clone. Faces build in the background. |
 | `DELETE /api/clones/:id` | Deletes the AI version and its voice, Anam avatar, Tavus face and PAL (and Simli face) |
 | `POST /api/clones/:id/session` | JSON `{ face?: "tavus" \| "anam" \| "simli" \| "voice" }`. Returns a Tavus room, an Anam token, a Simli token, or voice-only |
 | `POST /api/clones/:id/session/end` | JSON `{ conversationId }`: ends a Tavus conversation |
 | `POST /api/clones/:id/greet` | Opening line, streamed. JSON `{ tavusConversationId? }` |
 | `POST /api/clones/:id/turn` | Multipart `audio` (WAV) + `history` (JSON) + optional `tavusConversationId`. Streams NDJSON: `transcript`, `text`, `sentence`, `audio` (`pcm` base64, or just `bytes` when the audio went to Tavus), `done`, `error` |
+| `GET /api/clones/:id/selftest` | Plain-text check of voice → speech-to-text → Claude for this AI version |
+| `POST /api/clones/:id/faces/tavus/retry` | Retry a failed HD face (optional multipart `video` if the kept one is gone) |
+| `GET /api/admin/overview` | Admin: users, all AI versions with their assets, totals |
+| `GET /api/admin/clones/:id/video` | Admin: the training video |
+| `POST /api/admin/clones/:id/owner` | Admin: JSON `{ userId }` (or `null`) sets the owner |
+| `POST /api/admin/users/:userId/ban`, `/unban` | Admin: block / unblock a user (not admins or yourself) |
+| `DELETE /api/admin/users/:userId?assets=delete` | Admin: delete a user, and with `assets=delete` their AI versions too |
 | `GET /media/:file` | Training video for Tavus to download (no password, random name, 7 days) |
 
 ## Costs and limits to know

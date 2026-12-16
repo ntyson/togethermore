@@ -22,25 +22,42 @@
   <div class="wrap">
     <header class="top">
       <a href="/"><img src="/images/logo.svg" alt="TogetherMore"></a>
-      <span class="tag">Demo</span>
+      <div id="account"></div>
     </header>
     <section class="hero">
       <h1>Create an <span class="gradient-text">AI version of you.</span></h1>
       <p class="muted">Record a photo, about a minute of your voice and a few stories. Then your loved one can talk with you on a live video call, any time.</p>
-      <div><a class="btn btn--brand btn--lg" href="/create">Create an AI version →</a></div>
+      <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
+        <a class="btn btn--brand btn--lg" href="/create" id="createBtn">Create an AI version →</a>
+        <span class="muted small" id="quota"></span>
+      </div>
     </section>
     <div class="setup" id="setup"></div>
-    <h2 style="font-size:22px;margin-bottom:14px">AI versions</h2>
+    <h2 style="font-size:22px;margin-bottom:14px">Your AI versions</h2>
     <div class="list" id="list"><p class="muted">Loading…</p></div>
   </div>
   <script type="module">
+    import { startAuth } from "/build/auth.js";
+    const me = await startAuth();
+    if (me.maxAiVersions) {
+      document.getElementById("quota").textContent = `${me.aiVersions} of ${me.maxAiVersions} used`;
+      if (me.aiVersions >= me.maxAiVersions) {
+        const b = document.getElementById("createBtn");
+        b.removeAttribute("href");
+        b.classList.replace("btn--brand", "btn--ghost");
+        b.textContent = "Limit reached";
+        document.getElementById("quota").textContent = `You've made ${me.aiVersions} of ${me.maxAiVersions}. Delete one to make another.`;
+      }
+    }
     const cfg = await fetch("/api/config").then((r) => r.json());
     const setup = document.getElementById("setup");
     const missing = [];
     if (!cfg.hasAnthropic) missing.push("ANTHROPIC_API_KEY (conversation)");
     if (!cfg.hasEleven) missing.push("ELEVENLABS_API_KEY (voice clone, speech, transcription)");
+    if (!me.isAdmin) missing.length = 0; // setup notices are for admins
     if (missing.length) setup.innerHTML = `<div class="notice notice--bad">The server is missing: ${missing.join(", ")}. Add them as environment variables and restart.</div>`;
-    if (!cfg.hasAnam && !cfg.hasTavus && !cfg.hasSimli) setup.insertAdjacentHTML("beforeend", `<div class="notice">No face provider is set (ANAM_API_KEY / TAVUS_API_KEY), so calls run in voice-only mode with a photo.</div>`);
+    if (!me.isAdmin) {}
+    else if (!cfg.hasAnam && !cfg.hasTavus && !cfg.hasSimli) setup.insertAdjacentHTML("beforeend", `<div class="notice">No face provider is set (ANAM_API_KEY / TAVUS_API_KEY), so calls run in voice-only mode with a photo.</div>`);
     else if (!cfg.hasAnam) setup.insertAdjacentHTML("beforeend", `<div class="notice">ANAM_API_KEY isn't set, so there's no quick face while the HD face trains.</div>`);
     else if (!cfg.hasTavus) setup.insertAdjacentHTML("beforeend", `<div class="notice">TAVUS_API_KEY isn't set, so AI versions only get the quick face (no HD face).</div>`);
 

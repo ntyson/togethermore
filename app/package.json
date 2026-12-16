@@ -5,7 +5,7 @@
   "description": "TogetherMore demo: capture a face and voice, then hold a live conversation with the AI version",
   "type": "module",
   "scripts": {
-    "build": "esbuild client/talk.js --bundle --format=esm --target=es2020 --minify --outfile=public/build/talk.js",
+    "build": "esbuild client/talk.js client/auth.js client/admin.js --bundle --splitting --format=esm --target=es2022 --minify --outdir=public/build --chunk-names=chunks/[name]-[hash]",
     "prestart": "npm run build",
     "start": "node server.js",
     "dev": "npm run build && node --watch server.js"
@@ -16,6 +16,9 @@
   "dependencies": {
     "@anam-ai/js-sdk": "^4.31.0",
     "@anthropic-ai/sdk": "^1.21.0",
+    "@clerk/clerk-js": "^6.50.5",
+    "@clerk/express": "^2.1.110",
+    "@clerk/ui": "^1.47.6",
     "@daily-co/daily-js": "^0.95.0",
     "esbuild": "^0.28.2",
     "express": "^5.3.0",

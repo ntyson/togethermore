@@ -12,6 +12,7 @@ import { createClient as createAnamClient, AnamEvent } from "@anam-ai/js-sdk";
 import Daily from "@daily-co/daily-js";
 import { Mic, VoiceDetector } from "../public/shared/recorder.js";
 import { inspectVideoFile } from "../public/shared/video.js";
+import { startAuth } from "./auth.js";
 
 const id = location.pathname.split("/").pop();
 const $ = (s) => document.getElementById(s);
@@ -674,4 +675,4 @@ class PcmPlayer {
   }
 }
 
-load();
+startAuth().then(load);

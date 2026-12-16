@@ -22,6 +22,7 @@ import * as tavus from "./lib/tavus.js";
 import { initialFaces, startFaceJobs, startTavusJob, canRetryTavus, sweepOldVideos, VIDEO_KEEP_DAYS, refreshFaces, availableFaces, pickFace, faceSummary } from "./lib/faces.js";
 import { buildSystemPrompt } from "./lib/persona.js";
 import { SentenceSplitter } from "./lib/sentences.js";
+import { AUTH_MODE, ADMIN_EMAILS, authMiddleware, requireAdmin, canAccess, clerkClient, getUserProfile, forgetUser, profile } from "./lib/auth.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3001;
@@ -38,6 +39,8 @@ const config = {
 // Simli was the original face provider (4-hour build). It's only used when neither Anam nor Tavus is set.
 const useSimliForNewClones = config.hasSimli && !config.hasAnam && !config.hasTavus;
 const activeConversations = new Map(); // Tavus conversation_id -> clone id
+// How many AI versions a (non-admin) user may make. Each one costs a voice clone and face training.
+const MAX_PER_USER = Number(process.env.MAX_AI_VERSIONS_PER_USER) || 3;
 
 const store = new Store(DATA_DIR);
 await store.init();
@@ -46,28 +49,25 @@ const app = express();
 app.disable("x-powered-by");
 app.set("trust proxy", true);
 
-// ---------- Optional password protection (recommended: this demo stores voice clones) ----------
-const DEMO_PASSWORD = process.env.DEMO_PASSWORD;
-if (DEMO_PASSWORD) {
-  app.use((req, res, next) => {
-    // Tavus downloads the training video from /media/<64 random hex>; it can't send a password.
-    if (req.path === "/healthz" || req.path.startsWith("/media/")) return next();
-    const header = req.headers.authorization || "";
-    const [scheme, encoded] = header.split(" ");
-    if (scheme === "Basic" && encoded) {
-      const [, pass] = Buffer.from(encoded, "base64").toString().split(/:(.*)/s);
-      const a = Buffer.from(pass || "");
-      const b = Buffer.from(DEMO_PASSWORD);
-      if (a.length === b.length && crypto.timingSafeEqual(a, b)) return next();
-    }
-    res.set("WWW-Authenticate", 'Basic realm="TogetherMore demo"').status(401).send("Password required");
-  });
-}
+// ---------- Sign-in ----------
+// Clerk when its keys are set (see lib/auth.js), otherwise the old shared DEMO_PASSWORD prompt.
+app.use(authMiddleware());
 
 app.get("/healthz", (_req, res) => res.json({ ok: true }));
 app.use(express.json({ limit: "1mb" }));
 app.use(express.static(path.join(here, "public"), { extensions: ["html"] }));
 app.get("/talk/:id", (_req, res) => res.sendFile(path.join(here, "public", "talk.html")));
+app.get(["/sign-in", "/sign-up"], (_req, res) => res.sendFile(path.join(here, "public", "auth.html")));
+
+// Every /api/clones/:id route: the AI version must exist and belong to the signed-in user (or they're an admin).
+// Runs before uploads are read, so nobody can push files at someone else's AI version.
+app.param("id", async (req, res, next, id) => {
+  if (!req.path.startsWith("/api/")) return next();
+  const clone = await store.get(id).catch(() => null);
+  if (!clone || !canAccess(req.user, clone)) return res.status(404).json({ error: "Not found" });
+  req.clone = clone;
+  next();
+});
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024, files: 3 } });
 // Create uploads go to disk: the training video can be a few hundred MB.
@@ -101,8 +101,19 @@ app.get("/api/config", (_req, res) => {
   res.json({ ...config, useSimliForNewClones, model: MODEL, standInFaces: simli.STAND_IN_FACES });
 });
 
-app.get("/api/clones", async (_req, res) => {
-  res.json((await store.list()).map(publicClone));
+app.get("/api/auth/config", (_req, res) => {
+  res.json({ mode: AUTH_MODE, publishableKey: AUTH_MODE === "clerk" ? process.env.CLERK_PUBLISHABLE_KEY : null });
+});
+
+app.get("/api/me", async (req, res) => {
+  const mine = (await store.list()).filter((c) => isMine(req.user, c)).length;
+  res.json({ ...req.user, mode: AUTH_MODE, aiVersions: mine, maxAiVersions: req.user.isAdmin ? null : MAX_PER_USER });
+});
+
+// The signed-in user's own AI versions. (With the shared password there are no accounts, so it's all of them.)
+const isMine = (user, c) => (user.local ? true : c.ownerId === user.id);
+app.get("/api/clones", async (req, res) => {
+  res.json((await store.list()).filter((c) => isMine(req.user, c)).map(publicClone));
 });
 
 app.get("/api/clones/:id", async (req, res) => {
@@ -138,6 +149,11 @@ app.post(
       if (!voice) errors.voice = "A voice recording is required.";
       if (Object.keys(errors).length) return res.status(400).json({ error: "Please fix the highlighted fields.", fields: errors });
       if (!config.hasEleven) return res.status(503).json({ error: "ELEVENLABS_API_KEY is not set on the server." });
+      if (!req.user.isAdmin) {
+        const count = (await store.list()).filter((c) => c.ownerId === req.user.id).length;
+        if (count >= MAX_PER_USER)
+          return res.status(403).json({ error: `You can have up to ${MAX_PER_USER} AI version${MAX_PER_USER === 1 ? "" : "s"}. Delete one to make another, or ask us for more.` });
+      }
 
       const id = crypto.randomUUID();
       const name = b.name.trim();
@@ -174,6 +190,9 @@ app.post(
 
       const clone = {
         id,
+        ownerId: req.user.local ? null : req.user.id,
+        ownerEmail: req.user.local ? null : req.user.email,
+        ownerName: req.user.local ? null : req.user.name,
         name,
         relationship: (b.relationship || "").trim(),
         lovedOneName: b.lovedOneName.trim(),
@@ -252,8 +271,11 @@ app.post("/api/clones/:id/faces/tavus/retry", createUpload.single("video"), asyn
 });
 
 app.delete("/api/clones/:id", async (req, res) => {
-  const clone = await store.get(req.params.id);
-  if (!clone) return res.status(404).json({ error: "Not found" });
+  res.json({ ok: true, problems: await deleteClone(req.clone) });
+});
+
+// Deletes an AI version everywhere: the cloned voice, both faces, the photo and the training video.
+async function deleteClone(clone) {
   const problems = [];
   if (clone.voiceId && config.hasEleven) await eleven.deleteVoice(clone.voiceId).catch((e) => problems.push(`voice: ${e.message}`));
   if (clone.face?.faceId && config.hasSimli) await simli.deleteFace(clone.face.faceId).catch((e) => problems.push(`face: ${e.message}`));
@@ -263,8 +285,8 @@ app.delete("/api/clones/:id", async (req, res) => {
   if (t?.palId && config.hasTavus) await tavus.deletePal(t.palId).catch((e) => problems.push(`tavus pal: ${e.message}`));
   if (t?.faceId && config.hasTavus) await tavus.deleteFace(t.faceId).catch((e) => problems.push(`tavus face: ${e.message}`));
   await store.remove(clone.id);
-  res.json({ ok: true, problems });
-});
+  return problems;
+}
 
 // Start the live face for a call. Body: { face?: "tavus" | "anam" | "simli" | "voice" } (default: best ready).
 // API keys never leave the server: the browser only gets short-lived tokens or a room URL.
@@ -453,6 +475,143 @@ async function transcribeTurn(audioFile, signal) {
   }
 }
 
+// ---------- Admin dashboard API (ADMIN_EMAILS only) ----------
+app.use("/api/admin", requireAdmin);
+
+// Everything the dashboard shows: users, every AI version and its assets, and totals.
+app.get("/api/admin/overview", async (req, res) => {
+  const clones = await Promise.all((await store.list()).map((c) => refreshAll(c).catch(() => c)));
+  let users = [];
+  let usersError = null;
+  if (AUTH_MODE === "clerk") {
+    try {
+      for (let offset = 0; offset < 5000; offset += 500) {
+        const page = await clerkClient.users.getUserList({ limit: 500, offset, orderBy: "-created_at" });
+        users.push(...page.data.map(profile));
+        if (page.data.length < 500) break;
+      }
+    } catch (err) {
+      usersError = friendlyError(err);
+    }
+  }
+  const byOwner = new Map();
+  for (const c of clones) byOwner.set(c.ownerId, (byOwner.get(c.ownerId) || 0) + 1);
+  users = users.map((u) => ({ ...u, aiVersions: byOwner.get(u.id) || 0 }));
+  const names = new Map(users.map((u) => [u.id, u]));
+  const items = clones.map((c) => adminClone(c, names.get(c.ownerId)));
+  const bytes = items.reduce((n, c) => n + (c.video?.kept ? c.video.bytes || 0 : 0), 0);
+  res.json({
+    mode: AUTH_MODE,
+    adminEmails: [...ADMIN_EMAILS],
+    maxPerUser: MAX_PER_USER,
+    users,
+    usersError,
+    clones: items,
+    totals: {
+      users: users.length,
+      bannedUsers: users.filter((u) => u.banned).length,
+      aiVersions: items.length,
+      quickReady: items.filter((c) => c.faces.anam?.status === "ready").length,
+      hdReady: items.filter((c) => c.faces.tavus?.status === "ready").length,
+      hdTraining: items.filter((c) => ["creating", "training", "preview"].includes(c.faces.tavus?.status)).length,
+      failed: items.filter((c) => c.faces.anam?.status === "failed" || c.faces.tavus?.status === "failed").length,
+      unassigned: items.filter((c) => !c.ownerId).length,
+      videoBytes: bytes,
+    },
+  });
+});
+
+function adminClone(c, owner) {
+  const kept = Boolean(c.video?.file);
+  return {
+    ...publicClone(c),
+    ownerId: c.ownerId || null,
+    ownerEmail: owner?.email || c.ownerEmail || null,
+    ownerName: owner?.name || c.ownerName || null,
+    lovedOneName: c.lovedOneName,
+    voiceId: c.voiceId || null,
+    anamAvatarId: c.faces?.anam?.avatarId || null,
+    tavusFaceId: c.faces?.tavus?.faceId || null,
+    tavusPalId: c.faces?.tavus?.palId || null,
+    video: c.video
+      ? { kept, bytes: c.video.bytes || null, width: c.video.width || null, height: c.video.height || null, removedAt: c.video.removedAt || null }
+      : null,
+    consent: c.consent ? { name: c.consent.name, at: c.consent.at } : null,
+    persona: { stories: (c.stories || "").length, speakingStyle: Boolean(c.speakingStyle), topics: Boolean(c.topics), avoid: Boolean(c.avoid) },
+  };
+}
+
+// The training video, for admins to watch or download.
+app.get("/api/admin/clones/:id/video", async (req, res) => {
+  const file = req.clone.video?.file && store.videoPath(req.clone.video.file);
+  if (!file) return res.status(404).json({ error: "The training video is no longer kept (videos are kept 7 days)." });
+  res.set("Cache-Control", "no-store");
+  res.sendFile(file, (err) => err && !res.headersSent && res.status(404).json({ error: "Video not found." }));
+});
+
+// Give an AI version to a user (e.g. ones made before sign-in existed). Body: { userId } or { userId: null }.
+app.post("/api/admin/clones/:id/owner", async (req, res) => {
+  const userId = req.body?.userId || null;
+  let owner = null;
+  if (userId) {
+    try {
+      owner = await getUserProfile(userId, { fresh: true });
+    } catch {
+      return res.status(400).json({ error: "That user doesn't exist." });
+    }
+  }
+  const c = await store.patch(req.clone.id, (x) => {
+    x.ownerId = owner?.id || null;
+    x.ownerEmail = owner?.email || null;
+    x.ownerName = owner?.name || null;
+  });
+  res.json(adminClone(c, owner));
+});
+
+const notSelfOrAdmin = async (req, res) => {
+  if (AUTH_MODE !== "clerk") return res.status(400).json({ error: "User management needs Clerk sign-in to be set up." }), null;
+  if (req.params.userId === req.user.id) return res.status(400).json({ error: "You can't do that to your own account." }), null;
+  let target;
+  try {
+    target = await getUserProfile(req.params.userId, { fresh: true });
+  } catch {
+    return res.status(404).json({ error: "User not found." }), null;
+  }
+  if (target.isAdmin) return res.status(400).json({ error: "Admins can't be blocked or deleted here. Remove them from ADMIN_EMAILS first." }), null;
+  return target;
+};
+
+// Block / unblock: a blocked user is signed out everywhere and can't sign back in (Clerk "ban").
+app.post("/api/admin/users/:userId/ban", async (req, res) => {
+  if (!(await notSelfOrAdmin(req, res))) return;
+  await clerkClient.users.banUser(req.params.userId);
+  forgetUser(req.params.userId);
+  res.json({ ok: true });
+});
+app.post("/api/admin/users/:userId/unban", async (req, res) => {
+  if (!(await notSelfOrAdmin(req, res))) return;
+  await clerkClient.users.unbanUser(req.params.userId);
+  forgetUser(req.params.userId);
+  res.json({ ok: true });
+});
+
+// Delete a user. ?assets=delete also deletes their AI versions (voice, faces, video); otherwise they're kept unassigned.
+app.delete("/api/admin/users/:userId", async (req, res) => {
+  if (!(await notSelfOrAdmin(req, res))) return;
+  const theirs = (await store.list()).filter((c) => c.ownerId === req.params.userId);
+  const problems = [];
+  for (const c of theirs) {
+    if (req.query.assets === "delete") problems.push(...(await deleteClone(c)));
+    else
+      await store.patch(c.id, (x) => {
+        x.ownerId = null;
+      });
+  }
+  await clerkClient.users.deleteUser(req.params.userId);
+  forgetUser(req.params.userId);
+  res.json({ ok: true, aiVersions: theirs.length, assetsDeleted: req.query.assets === "delete", problems });
+});
+
 // Self-test: open /api/clones/<id>/selftest in the browser. Runs each step of a call turn on its own
 // (voice -> speech-to-text -> Claude) and says exactly which one fails and why.
 app.get("/api/clones/:id/selftest", async (req, res) => {
@@ -634,6 +793,13 @@ function friendlyError(err) {
   return String(err?.message || err);
 }
 
+// Errors thrown in API routes come back as JSON the pages can show.
+app.use((err, req, res, _next) => {
+  console.error(`${req.method} ${req.path} failed`, err);
+  if (res.headersSent) return res.end();
+  res.status(err.status || 500).json({ error: friendlyError(err) });
+});
+
 // Delete training videos older than VIDEO_KEEP_DAYS: once at start, then hourly.
 const sweep = () => sweepOldVideos(store).catch((err) => console.warn("video sweep failed", err.message));
 setTimeout(sweep, 10_000);
@@ -646,7 +812,8 @@ const server = app.listen(PORT, "0.0.0.0", () => {
   console.log(`  Anam (quick face): ${config.hasAnam ? `ok (${anam.AVATAR_MODEL})` : "not set"}`);
   console.log(`  Tavus (HD face): ${config.hasTavus ? "ok (phoenix-4.5)" : "not set"}`);
   console.log(`  Simli: ${config.hasSimli ? (useSimliForNewClones ? "ok" : "ok (existing clones only)") : "not set"}`);
-  console.log(`  Data: ${DATA_DIR}${DEMO_PASSWORD ? " | password protected" : ""}`);
+  console.log(`  Data: ${DATA_DIR}`);
+  console.log(`  Sign-in: ${AUTH_MODE}${AUTH_MODE === "clerk" ? ` (${ADMIN_EMAILS.size} admin email${ADMIN_EMAILS.size === 1 ? "" : "s"})` : AUTH_MODE === "open" ? " (no sign-in: local development only)" : ""}`);
 });
 
 // Railway stops the old container with SIGTERM on every deploy. Exit cleanly (code 0) so the old

@@ -12,6 +12,8 @@ const STILL_SECONDS = 30;
 const VIDEO_STEP = 1;
 const LAST_STEP = 3;
 
+import { startAuth } from "/build/auth.js";
+const me = await startAuth();
 const cfg = await fetch("/api/config").then((r) => r.json());
 
 // ---------- Step navigation ----------

@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in — TogetherMore</title>
+  <link rel="icon" href="/images/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Urbanist:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+  <style>
+    .auth { min-height: calc(100vh - 120px); display: grid; place-items: center; gap: 24px; padding: 24px 0 60px; }
+    .auth__intro { text-align: center; display: grid; gap: 8px; max-width: 460px; }
+    .auth__intro h1 { font-size: clamp(28px, 4vw, 40px); }
+    #clerk { min-height: 420px; display: grid; justify-items: center; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="top"><a href="/"><img src="/images/logo.svg" alt="TogetherMore"></a></header>
+    <main class="auth">
+      <div style="display:grid;gap:24px;justify-items:center">
+        <div class="auth__intro">
+          <h1>Welcome to <span class="gradient-text">TogetherMore</span></h1>
+          <p class="muted">Sign in to create and talk with AI versions of your family.</p>
+        </div>
+        <div id="clerk"><p class="muted">Loading…</p></div>
+      </div>
+    </main>
+  </div>
+  <script type="module">
+    import { mountAuthPage } from "/build/auth.js";
+    const node = document.getElementById("clerk");
+    mountAuthPage(node)
+      .then(() => node.querySelector("p.muted")?.remove())
+      .catch((err) => { console.error(err); node.innerHTML = `<p class="notice notice--bad">Sign-in couldn't load. Refresh to try again.</p>`; });
+  </script>
+</body>
+</html>
