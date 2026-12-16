@@ -11,7 +11,7 @@ import express from "express";
 import handler from "serve-handler";
 import { close as closeDb } from "./server/db.mjs";
 import { getSettings, describe } from "./server/settings.mjs";
-import { AUTH_MODE, authConfig, withUser, requireUser, requireAdmin } from "./server/auth.mjs";
+import { AUTH_MODE, CLERK_KEY, authConfig, withUser, requireUser, requireAdmin } from "./server/auth.mjs";
 import { startWaitlist, handleWaitlist, handleWaitlistCount, signupCount } from "./server/waitlist.mjs";
 import * as billing from "./server/billing.mjs";
 import * as admin from "./server/admin.mjs";
@@ -79,7 +79,7 @@ app.use("/api", (err, _req, res, _next) => {
 // Everything else: static files, exactly as the `serve` CLI would (rewrites, headers, no directory listings).
 app.use((req, res) => handler(req, res, config));
 
-const server = app.listen(port, "0.0.0.0", () => console.log(`TogetherMore site on http://0.0.0.0:${port} (sign-in: ${AUTH_MODE})`));
+const server = app.listen(port, "0.0.0.0", () => console.log(`TogetherMore site on http://0.0.0.0:${port} (sign-in: ${AUTH_MODE}${CLERK_KEY ? `, Clerk ${CLERK_KEY.live ? "production" : "development"} instance at ${CLERK_KEY.host}` : AUTH_MODE === "clerk" ? ", CLERK_PUBLISHABLE_KEY is not a valid key" : ""})`));
 startWaitlist();
 const b = billing.billingStatus();
 if (!b.stripe) console.log("billing: STRIPE_SECRET_KEY is not set, so the paid beta is closed (waitlist only)");

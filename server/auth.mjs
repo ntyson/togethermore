@@ -89,7 +89,29 @@ export function requireAdmin(req, res, next) {
   });
 }
 
+/** Which Clerk server a publishable key points at: "pk_live_" or "pk_test_" + base64("clerk.example.com$"). */
+export function clerkKeyInfo(key) {
+  const m = /^pk_(live|test)_([A-Za-z0-9+/=_-]+)$/.exec(String(key || "").trim());
+  if (!m) return null;
+  const host = Buffer.from(m[2], "base64").toString("utf8").replace(/\$$/, "");
+  if (!/^[a-z0-9.-]+$/i.test(host)) return null;
+  return { live: m[1] === "live", host, domain: host.startsWith("clerk.") ? host.slice(6) : null };
+}
+export const CLERK_KEY = hasClerk ? clerkKeyInfo(process.env.CLERK_PUBLISHABLE_KEY) : null;
+
+/** Why sign-in can't work for this request, in words for whoever is setting it up; null if nothing is wrong. */
+function keyProblem(hostname) {
+  if (AUTH_MODE !== "clerk") return null;
+  if (!CLERK_KEY) return "CLERK_PUBLISHABLE_KEY isn't a Clerk publishable key (it should start with pk_live_ or pk_test_). Copy it again from Clerk → API keys.";
+  // A production key only works on its instance's domain and that domain's subdomains. Development keys work anywhere.
+  if (!CLERK_KEY.live || !CLERK_KEY.domain) return null;
+  const host = String(hostname || "").toLowerCase();
+  if (host === CLERK_KEY.domain || host.endsWith("." + CLERK_KEY.domain)) return null;
+  return `This site's Clerk publishable key is for ${CLERK_KEY.domain}, so sign-in can't work on ${host}. In Clerk, open the production instance → API keys, copy the current publishable and secret keys, and set them as CLERK_PUBLISHABLE_KEY and CLERK_SECRET_KEY on this service (and the demo, so both use the same instance).`;
+}
+
 /** GET /api/auth/config: what the browser needs to load Clerk. */
-export function authConfig(_req, res) {
-  res.json({ mode: AUTH_MODE, publishableKey: hasClerk ? process.env.CLERK_PUBLISHABLE_KEY : null });
+export function authConfig(req, res) {
+  const problem = keyProblem(req.hostname);
+  res.json({ mode: AUTH_MODE, publishableKey: hasClerk ? process.env.CLERK_PUBLISHABLE_KEY : null, clerkHost: CLERK_KEY?.host || null, ...(problem ? { problem } : {}) });
 }

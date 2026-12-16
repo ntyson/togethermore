@@ -22,7 +22,7 @@ async function start() {
     clerk = await loadClerk();
   } catch (err) {
     console.error(err);
-    return blocked("Sign-in couldn't load. Check your connection and refresh the page.");
+    return blocked(err.detail || "Sign-in couldn't load. Check your connection and refresh the page.");
   }
   if (clerk && !clerk.user) {
     location.href = "/sign-in?redirect=/admin";

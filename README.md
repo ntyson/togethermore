@@ -200,6 +200,13 @@ In Stripe:
 The deploy logs say `sign-in: clerk`, and `billing: STRIPE_SECRET_KEY is not set…` while Stripe is missing. `/admin` →
 Overview shows a checklist of what's connected.
 
+**Clerk's domain:** a production Clerk key only works on its instance's domain and that domain's subdomains. Make the
+instance's primary domain the root domain (e.g. `entersky.org`), so both `front.entersky.org` and `app.entersky.org` work, and
+list both under Clerk → Domains → Allowed subdomains if that's turned on. **Changing the domain in Clerk changes the
+publishable key**: copy the new one from Clerk → API keys into both services. If sign-in can't work, `/sign-in` and `/admin`
+say why (wrong domain for the key, or Clerk unreachable, e.g. DNS records not verified yet; on Cloudflare they must be
+"DNS only"), and the deploy log names the Clerk server the key points at.
+
 **One account across the site and the demo:** Clerk keeps people signed in across subdomains of one domain (e.g.
 `togethermore.ai` and `app.togethermore.ai`). On two different domains, they sign in once on each (same account, same user
 id), unless you set up Clerk's satellite domains.

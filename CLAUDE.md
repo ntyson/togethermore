@@ -179,6 +179,11 @@ when it stops the old container on each deploy. Through npm, that showed up as a
   life" and "$499 lasts one year", then confirmed one year, so 12 is the default. Price changes apply to new members
   only. Needs the site variables above, a Stripe webhook to `/api/stripe/webhook` and Stripe's customer portal turned on
   (README.md). The demo doesn't read `beta_members` yet (link by `user_id` = the Clerk user id = `owner_id`).
+- **Clerk is live on the site** at front.entersky.org (Railway service "front"; the demo is app.entersky.org). The Clerk
+  production instance's primary domain is `entersky.org`, with `app.` and `front.` as allowed subdomains. A production
+  publishable key decodes to its Clerk server (`pk_live_` + base64 of `clerk.<domain>$`); `server/auth.mjs` checks it
+  against the page's host and `/sign-in` explains a mismatch. As of Dec 16 the site's key still pointed at
+  `clerk.app.entersky.org` (from before the domain change), so the user needs to copy the current keys into both services.
 - Gradient text (`background-clip: text`) only paints inside its box: italic accents need the padding + negative margin in
   `h1 em, h2 em`, or their tails and slant get clipped.
 - **Signups are saved to Postgres once the site service has `DATABASE_URL`.** That needs a PostgreSQL database added in the

@@ -17,5 +17,15 @@ loadClerk()
   })
   .catch((err) => {
     console.error("Sign-in failed to load", err);
-    node.textContent = "Sign-in couldn't load. Check your connection and refresh the page.";
+    node.innerHTML = "";
+    const msg = document.createElement("p");
+    msg.className = "signin-problem";
+    msg.textContent = err.detail ? err.message : "Sign-in couldn't load. Check your connection and refresh the page.";
+    node.append(msg);
+    if (err.detail) {
+      const detail = document.createElement("p");
+      detail.className = "signin-problem__detail";
+      detail.textContent = err.detail;
+      node.append(detail);
+    }
   });

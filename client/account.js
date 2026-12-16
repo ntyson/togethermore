@@ -12,6 +12,7 @@ export async function authConfig() {
 export async function loadClerk() {
   const cfg = await authConfig();
   if (cfg.mode !== "clerk") return null;
+  if (cfg.problem) throw signInError(cfg.problem);
   if (clerk) return clerk;
   const [{ Clerk }, { ClerkUI }, { dark }] = await Promise.all([import("@clerk/clerk-js"), import("@clerk/ui/entry"), import("@clerk/ui/themes")]);
   clerk = new Clerk(cfg.publishableKey);
@@ -24,7 +25,19 @@ export async function loadClerk() {
       variables: { colorPrimary: "#8a5fd0", colorBackground: "#16131d", fontFamily: "Urbanist, system-ui, sans-serif", borderRadius: "12px" },
     },
   });
+  // When Clerk can't reach its server it still "loads" (status "ready"), then shows a form that does nothing. The
+  // instance settings it downloads are then left at their empty defaults, so check one that a real server always sets.
+  const display = clerk.__internal_environment?.displayConfig;
+  if (clerk.status === "degraded" || clerk.status === "error" || (display && !display.instanceEnvironmentType)) {
+    clerk = null;
+    throw signInError(`Clerk couldn't be reached at ${cfg.clerkHost || "its server"}. If the domain was just set up or changed, check Clerk → Domains: every DNS record must show as verified (in Cloudflare, set those records to "DNS only").`);
+  }
   return clerk;
+}
+
+/** An error whose message is for visitors and whose detail is for whoever is setting sign-in up. */
+function signInError(detail) {
+  return Object.assign(new Error("Sign-in isn't available right now. Please try again a little later."), { detail });
 }
 
 /** fetch for this site's /api, with the Clerk session token when signed in. Resolves to { ok, status, data }. */
