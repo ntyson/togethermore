@@ -1,5 +1,8 @@
 /*
- * Waitlist form. Sends the same JSON payload the current togethermore.ai site sends:
+ * Waitlist form, in two steps:
+ *   1. About their loved one (careName, careAge, dementia) — the emotional, easy start.
+ *   2. About them (name, email) — personalised with the loved one's name.
+ * It sends one request at the end, with the same JSON payload the current togethermore.ai site sends:
  *   { name, email, careName, careAge, dementia, website (honeypot), openedAt }
  * Expects { success: true } on success, or { success: false, error?, fields?: { [name]: message } }.
  */
@@ -13,28 +16,40 @@
   var body = modalEl.querySelector("[data-waitlist-body]");
   var success = modalEl.querySelector("[data-waitlist-success]");
   var successEmail = modalEl.querySelector("[data-waitlist-success-email]");
+  var successTitle = modalEl.querySelector("[data-success-title]");
   var submitBtn = form.querySelector('[type="submit"]');
   var submitError = form.querySelector("[data-waitlist-submit-error]");
   var notice = modalEl.querySelector("[data-waitlist-notice]");
   var noticeSuffix = modalEl.querySelector("[data-waitlist-notice-email-suffix]");
   var noticeDismiss = modalEl.querySelector("[data-waitlist-notice-dismiss]");
+  var steps = form.querySelectorAll("[data-step]");
+  var stepNum = modalEl.querySelector("[data-step-num]");
+  var stepper = modalEl.querySelector("[data-stepper]");
+  var progress = modalEl.querySelector("[data-progress]");
+  var careNameOut = modalEl.querySelector("[data-care-name]");
+  var step2Title = modalEl.querySelector("[data-step2-title]");
   var endpoint = cfg.waitlistEndpoint || form.dataset.waitlistEndpoint;
   var STORAGE_KEY = "togethermore_waitlist_submitted"; // same key as the current site
   var EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+  var STEP_FIELDS = { 1: ["careName", "careAge", "dementia"], 2: ["name", "email"] };
   var openedAt = 0;
   var inFlight = false;
+  var source = "direct";
+  var currentStep = 1;
   var track = window.tmTrack || function () {};
+  var ctaSource = window.tmCtaSource || function () { return "direct"; };
 
   var heroVideo = document.querySelector(".phone__video");
 
   var modal = window.tmMakeModal(modalEl, {
-    focus: "input[name='name']",
-    onOpen: function () {
+    focus: "input[name='careName']",
+    onOpen: function (trigger) {
       resetForm();
       showPriorNotice();
       openedAt = Date.now();
+      source = ctaSource(trigger);
       if (heroVideo) heroVideo.pause();
-      track("waitlist_open");
+      track("waitlist_open", { source: source });
     },
     onClose: function () {
       if (heroVideo && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -51,6 +66,7 @@
   });
   if (location.hash === "#waitlist") modal.open();
 
+  /* ---------- Prior submission notice ---------- */
   function readPrior() {
     try { var raw = localStorage.getItem(STORAGE_KEY); return raw ? JSON.parse(raw) : null; } catch (e) { return null; }
   }
@@ -65,9 +81,62 @@
   }
   if (noticeDismiss) noticeDismiss.addEventListener("click", function () {
     notice.hidden = true;
-    form.querySelector("input[name='name']").focus();
+    form.querySelector("input[name='careName']").focus();
   });
 
+  /* ---------- Steps ---------- */
+  function showStep(n, opts) {
+    opts = opts || {};
+    currentStep = n;
+    steps.forEach(function (s) { s.hidden = String(s.dataset.step) !== String(n); });
+    if (stepNum) stepNum.textContent = n;
+    if (stepper) stepper.hidden = false;
+    if (progress) progress.style.width = n === 1 ? "50%" : "100%";
+    if (n === 2 && notice) notice.hidden = true;
+    if (opts.focus === false) return;
+    requestAnimationFrame(function () {
+      var target = n === 1 ? form.querySelector("input[name='careName']") : form.querySelector("input[name='name']");
+      if (target) target.focus({ preventScroll: true });
+    });
+  }
+
+  form.querySelector("[data-next]").addEventListener("click", goNext);
+  form.querySelector("[data-back]").addEventListener("click", function () {
+    if (inFlight) return;
+    showStep(1);
+  });
+  // Enter in a step-1 field moves on rather than submitting the hidden step.
+  form.addEventListener("keydown", function (e) {
+    if (e.key === "Enter" && currentStep === 1 && e.target.tagName === "INPUT") {
+      e.preventDefault();
+      goNext();
+    }
+  });
+
+  function goNext() {
+    var data = readData();
+    var errors = pick(validate(data), STEP_FIELDS[1]);
+    clearErrors(STEP_FIELDS[1]);
+    var names = Object.keys(errors);
+    if (names.length) {
+      names.forEach(function (n) { showError(n, errors[n]); });
+      focusField(names[0]);
+      return;
+    }
+    if (careNameOut) careNameOut.textContent = firstName(data.careName) || "your loved one";
+    track("waitlist_step2", { source: source, dementia: data.dementia });
+    showStep(2);
+  }
+
+  function firstName(s) { return String(s || "").trim().split(/\s+/)[0] || ""; }
+  function pick(obj, keys) {
+    var out = {};
+    keys.forEach(function (k) { if (obj[k]) out[k] = obj[k]; });
+    return out;
+  }
+  function stepOf(field) { return STEP_FIELDS[1].indexOf(field) !== -1 ? 1 : 2; }
+
+  /* ---------- Errors ---------- */
   function fieldEl(name) {
     if (name === "dementia") return form.querySelector(".choices");
     return form.querySelector('[name="' + name + '"]');
@@ -81,8 +150,8 @@
       if (msg) el.setAttribute("aria-invalid", "true"); else el.removeAttribute("aria-invalid");
     }
   }
-  function clearErrors() {
-    ["name", "email", "careName", "careAge", "dementia"].forEach(function (n) { showError(n, ""); });
+  function clearErrors(names) {
+    (names || STEP_FIELDS[1].concat(STEP_FIELDS[2])).forEach(function (n) { showError(n, ""); });
     if (submitError) submitError.textContent = "";
   }
   function focusField(name) {
@@ -100,6 +169,8 @@
     body.hidden = false;
     success.hidden = true;
     setLoading(false);
+    if (careNameOut) careNameOut.textContent = "your loved one";
+    showStep(1, { focus: false });
   }
 
   form.querySelectorAll("[data-waitlist-input]").forEach(function (input) {
@@ -108,6 +179,19 @@
     input.addEventListener("change", clear);
   });
 
+  /* ---------- Validation ---------- */
+  function readData() {
+    var fd = new FormData(form);
+    return {
+      name: String(fd.get("name") || "").trim(),
+      email: String(fd.get("email") || "").trim(),
+      careName: String(fd.get("careName") || "").trim(),
+      careAge: String(fd.get("careAge") || "").trim(),
+      dementia: String(fd.get("dementia") || ""),
+      website: String(fd.get("website") || ""),
+      openedAt: openedAt,
+    };
+  }
   function validate(d) {
     var errors = {};
     if (!d.name || d.name.length < 2) errors.name = "Please enter your name.";
@@ -123,29 +207,27 @@
     return errors;
   }
 
+  // Show errors on whichever step holds the first problem field.
+  function showErrors(errors) {
+    var names = Object.keys(errors);
+    if (!names.length) return false;
+    var first = names.filter(function (n) { return stepOf(n) === 1; })[0] || names[0];
+    var target = stepOf(first);
+    if (target !== currentStep) showStep(target, { focus: false });
+    names.forEach(function (n) { showError(n, String(errors[n])); });
+    focusField(first);
+    return true;
+  }
+
+  /* ---------- Submit ---------- */
   form.addEventListener("submit", function (e) {
     e.preventDefault();
     if (inFlight) return;
+    if (currentStep === 1) { goNext(); return; }
     clearErrors();
 
-    var fd = new FormData(form);
-    var data = {
-      name: String(fd.get("name") || "").trim(),
-      email: String(fd.get("email") || "").trim(),
-      careName: String(fd.get("careName") || "").trim(),
-      careAge: String(fd.get("careAge") || "").trim(),
-      dementia: String(fd.get("dementia") || ""),
-      website: String(fd.get("website") || ""),
-      openedAt: openedAt,
-    };
-
-    var errors = validate(data);
-    var names = Object.keys(errors);
-    if (names.length) {
-      names.forEach(function (n) { showError(n, errors[n]); });
-      focusField(names[0]);
-      return;
-    }
+    var data = readData();
+    if (showErrors(validate(data))) return;
 
     setLoading(true);
     var ok = false;
@@ -159,24 +241,21 @@
       })
       .then(function (r) {
         if (!r.res.ok || !r.json.success) {
-          if (r.json.fields && typeof r.json.fields === "object") {
-            var f = Object.keys(r.json.fields);
-            f.forEach(function (n) { showError(n, String(r.json.fields[n])); });
-            if (f[0]) focusField(f[0]);
-          } else if (submitError) {
+          if (!(r.json.fields && typeof r.json.fields === "object" && showErrors(r.json.fields)) && submitError) {
             submitError.textContent = r.json.error || "Something went wrong. Please try again.";
           }
-          track("waitlist_error");
+          track("waitlist_error", { source: source });
           return;
         }
         ok = true;
         savePrior(data.email);
         if (successEmail) successEmail.textContent = data.email;
+        var you = firstName(data.name);
+        if (successTitle) successTitle.textContent = you ? "Welcome, " + you + ". You're a Founding Family." : "Welcome, Founding Family.";
         body.hidden = true;
         success.hidden = false;
-        var shareBtn = success.querySelector("[data-share]");
-        if (shareBtn) shareBtn.focus();
-        track("waitlist_submit", { dementia: data.dementia });
+        if (successTitle) successTitle.focus({ preventScroll: true });
+        track("waitlist_submit", { source: source, dementia: data.dementia });
       })
       .catch(function () {
         if (submitError) submitError.textContent = "Network error. Please check your connection and try again.";
@@ -186,5 +265,10 @@
         submitBtn.classList.remove("is-loading");
         setTimeout(function () { setLoading(false); }, 1500);
       });
+  });
+
+  // Keep step 2's heading in sync if they go back and change the name.
+  if (step2Title) form.querySelector("input[name='careName']").addEventListener("input", function (e) {
+    if (careNameOut) careNameOut.textContent = firstName(e.target.value) || "your loved one";
   });
 })();

@@ -3,6 +3,25 @@
   var cfg = window.TM_CONFIG || {};
   var reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+  /* ---------- Analytics hook (no-op unless a tracker is present) ---------- */
+  function track(name, props) {
+    try {
+      if (window.gtag) window.gtag("event", name, props || {});
+      if (window.plausible) window.plausible(name, { props: props || {} });
+      if (window.dataLayer) window.dataLayer.push(Object.assign({ event: name }, props || {}));
+    } catch (e) {}
+  }
+  window.tmTrack = track;
+  // Which button opened something ("hero", "founding", "sticky", ...), so we can see which CTAs convert.
+  function ctaSource(el) {
+    return (el && el.getAttribute && el.getAttribute("data-cta")) || "direct";
+  }
+  window.tmCtaSource = ctaSource;
+
+  document.querySelectorAll("[data-track]").forEach(function (el) {
+    el.addEventListener("click", function () { track(el.getAttribute("data-track")); });
+  });
+
   /* ---------- Toast ---------- */
   var toastEl = document.querySelector("[data-toast]");
   var toastTimer;
@@ -40,13 +59,53 @@
         if (e.isIntersecting) { e.target.classList.add("is-visible"); io.unobserve(e.target); }
       });
     }, { rootMargin: "0px 0px -8% 0px", threshold: 0.12 });
-    reveals.forEach(function (el, i) {
+    reveals.forEach(function (el) {
       el.style.transitionDelay = (el.parentElement && el.parentElement.children.length > 1)
         ? Math.min(Array.prototype.indexOf.call(el.parentElement.children, el), 4) * 70 + "ms" : "0ms";
       io.observe(el);
     });
   } else {
     reveals.forEach(function (el) { el.classList.add("is-visible"); });
+  }
+
+  /* ---------- Conversation demo: plays line by line when scrolled into view ---------- */
+  var convo = document.querySelector("[data-convo]");
+  if (convo && "IntersectionObserver" in window && !reduceMotion) {
+    var seq = convo.querySelectorAll(".line, .convo__verdict");
+    convo.classList.add("is-armed");
+    var played = false;
+    var cio = new IntersectionObserver(function (entries) {
+      if (played || !entries.some(function (e) { return e.isIntersecting; })) return;
+      played = true;
+      cio.disconnect();
+      play(0);
+    }, { threshold: 0.35 });
+    cio.observe(convo);
+
+    function play(i) {
+      if (i >= seq.length) return;
+      var el = seq[i];
+      var isReply = el.classList.contains("line--ai");
+      if (!isReply) {
+        el.classList.add("is-shown");
+        setTimeout(function () { play(i + 1); }, i === 0 ? 700 : 1100);
+        return;
+      }
+      // Show typing dots where the reply will appear, then the reply itself.
+      var dots = document.createElement("span");
+      dots.className = "dots";
+      dots.setAttribute("aria-hidden", "true");
+      dots.innerHTML = "<span></span><span></span><span></span>";
+      el.appendChild(dots);
+      el.classList.add("is-typing");
+      setTimeout(function () {
+        dots.remove();
+        el.classList.remove("is-typing");
+        el.classList.add("is-shown");
+        // Pause a little longer after a reply that carries a note, so it can be read.
+        setTimeout(function () { play(i + 1); }, el.querySelector(".note") ? 1700 : 1200);
+      }, 1100);
+    }
   }
 
   /* ---------- Lazy-play muted loop videos only when visible ---------- */
@@ -87,7 +146,7 @@
       modal.setAttribute("aria-hidden", "false");
       document.body.classList.add("modal-open");
       openModals.push(api);
-      if (opts.onOpen) opts.onOpen();
+      if (opts.onOpen) opts.onOpen(trigger);
       requestAnimationFrame(function () {
         var f = modal.querySelector(opts.focus || "button, input");
         if (f) f.focus({ preventScroll: true });
@@ -128,9 +187,9 @@
     var demoVideo = demoEl.querySelector("[data-demo-video]");
     var demo = makeModal(demoEl, {
       focus: ".modal__close",
-      onOpen: function () {
+      onOpen: function (trigger) {
         if (demoVideo) { demoVideo.currentTime = 0; var p = demoVideo.play(); if (p && p.catch) p.catch(function () {}); }
-        track("demo_open");
+        track("demo_open", { source: ctaSource(trigger) });
       },
       onClose: function () { if (demoVideo) demoVideo.pause(); },
     });
@@ -145,6 +204,7 @@
 
   /* ---------- Share / copy link ---------- */
   var shareUrl = cfg.shareUrl || location.origin + location.pathname;
+  var shareText = cfg.shareText || "";
   function copyLink() {
     var done = function () { toast("Link copied. Paste it anywhere."); };
     if (navigator.clipboard && window.isSecureContext) {
@@ -157,7 +217,7 @@
   document.querySelectorAll("[data-share]").forEach(function (b) {
     b.addEventListener("click", function () {
       if (navigator.share) {
-        navigator.share({ title: "TogetherMore", text: cfg.shareText || "", url: shareUrl })
+        navigator.share({ title: "TogetherMore", text: shareText, url: shareUrl })
           .then(function () { track("share_native"); }, function () {});
       } else {
         copyLink();
@@ -166,15 +226,19 @@
   });
   document.querySelectorAll("[data-copy-link]").forEach(function (b) { b.addEventListener("click", copyLink); });
 
-  /* ---------- Analytics hook (no-op unless a tracker is present) ---------- */
-  function track(name, props) {
-    try {
-      if (window.gtag) window.gtag("event", name, props || {});
-      if (window.plausible) window.plausible(name, { props: props || {} });
-      if (window.dataLayer) window.dataLayer.push(Object.assign({ event: name }, props || {}));
-    } catch (e) {}
-  }
-  window.tmTrack = track;
+  // Direct share links: families coordinate care in group chats, texts and email threads.
+  var msg = shareText ? shareText + " " + shareUrl : shareUrl;
+  var shareHrefs = {
+    whatsapp: "https://wa.me/?text=" + encodeURIComponent(msg),
+    sms: "sms:?&body=" + encodeURIComponent(msg),
+    email: "mailto:?subject=" + encodeURIComponent(cfg.shareEmailSubject || "Thought this might help") +
+      "&body=" + encodeURIComponent(msg),
+  };
+  document.querySelectorAll("[data-share-link]").forEach(function (a) {
+    var kind = a.getAttribute("data-share-link");
+    if (shareHrefs[kind]) a.setAttribute("href", shareHrefs[kind]);
+    a.addEventListener("click", function () { track("share_" + kind); });
+  });
 
   /* ---------- Footer year ---------- */
   var year = document.querySelector("[data-year]");

@@ -33,13 +33,14 @@ integration. There is no Railway CLI or token in our dev sessions, so deploys on
 ├── package.json          "start": serve public on $PORT
 ├── railway.json          start command + health check "/"
 ├── public/
-│   ├── index.html        landing page: hero, problem, how it works, benefits, demo video, Founding 1,000, FAQ, CTA
+│   ├── index.html        landing page: hero, problem + sourced stats, why a familiar face (animated conversation), how it
+│   │                     works, a day with TogetherMore, benefits, comparison, demo, trust, Founding 1,000 + care partners, FAQ, CTA
 │   ├── terms.html, privacy.html   legal text (copied word for word from the original site; don't rewrite)
 │   ├── css/styles.css
 │   ├── js/config.js      ← editable settings: waitlist endpoint, founding counter (spotsClaimed), share text
-│   ├── js/main.js        nav, reveals, demo modal, share, analytics events
-│   ├── js/waitlist.js    waitlist form
-│   └── images/, videos/, serve.json (headers)
+│   ├── js/main.js        nav, reveals, conversation animation, demo modal, share links, analytics events (with CTA source)
+│   ├── js/waitlist.js    two-step waitlist form (loved one, then you); one request, same payload
+│   └── images/, videos/, serve.json (/ → index.html, no directory listings, headers)
 └── app/                  clone demo (see app/README.md for full detail)
     ├── server.js         Express: API, video upload, face sessions, streaming turns (NDJSON)
     ├── railway.json      build bundle → start; health check /healthz

@@ -13,6 +13,8 @@ window.TM_CONFIG = {
 
   // URL used by the "Share" and "Copy link" buttons.
   shareUrl: "https://togethermore.ai/",
+  // Pre-filled message for the Share, WhatsApp, Text and Email buttons (the link is added after it).
   shareText:
-    "I just joined TogetherMore's founding 1,000 families: an AI version of you keeps a loved one with dementia company, every day.",
+    "Thought of you. TogetherMore makes an AI version of you, with your face, voice and family stories, to keep a loved one with dementia company when you can't be there. They're opening to 1,000 founding families first:",
+  shareEmailSubject: "Thought this might help",
 };

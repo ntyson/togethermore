@@ -32,19 +32,20 @@ From then on, every push to that branch redeploys.
 
 | Path | What it is |
 | --- | --- |
-| `public/index.html` | The landing page: hero, problem, how it works, benefits, demo, Founding 1,000 offer, trust, FAQ, final CTA |
+| `public/index.html` | The landing page: hero, problem (with sourced stats), why a familiar face works + conversation demo, how it works, a day with TogetherMore, benefits, comparison table, demo, trust, Founding 1,000 offer + care partners, FAQ (with FAQPage structured data), final CTA |
 | `public/terms.html`, `public/privacy.html` | Legal pages (text copied word for word from the current site) |
 | `public/css/styles.css` | All styles |
-| `public/js/config.js` | **Settings you can edit**: waitlist API, founding counter, share text |
-| `public/js/main.js` | Nav, scroll reveals, demo video modal, share/copy link, analytics hook |
-| `public/js/waitlist.js` | Waitlist form (validation + submit) |
+| `public/js/config.js` | **Settings you can edit**: waitlist API, founding counter, share text and email subject |
+| `public/js/main.js` | Nav, scroll reveals, conversation demo animation, demo video modal, share links (WhatsApp, text, email, copy), analytics hook |
+| `public/js/waitlist.js` | Two-step waitlist form: their loved one first, then you (validation + submit) |
 | `public/images/`, `public/videos/` | Brand assets (videos re-encoded to MP4 for faster loading) |
-| `public/serve.json` | Caching and security headers |
+| `public/serve.json` | Serves `index.html` at `/`, turns off directory listings, caching and security headers |
 | `package.json`, `railway.json` | Server and Railway deploy config |
 
 ## Waitlist backend
 
-The form posts the same JSON the current site sends to
+The form has two steps (their loved one, then you) but sends **one** request at the end, with the same JSON the current site
+sends to
 `https://api.iankoncevich.com/api/waitlist/submit-lead.php`:
 
 ```json
@@ -62,5 +63,20 @@ real number of signups. You could also have the backend expose a count endpoint 
 
 ## Analytics
 
-`public/js/main.js` fires `demo_open`, `waitlist_open`, `waitlist_submit`, `waitlist_error`, `share_native` and `share_copy`. They go to
-`gtag`, `plausible` or `dataLayer`, whichever is on the page. Add your analytics snippet to `<head>` and the events start flowing.
+The page fires these events:
+
+| Event | When |
+| --- | --- |
+| `demo_open` | The demo video opens |
+| `waitlist_open` | The waitlist form opens |
+| `waitlist_step2` | Someone finishes step 1 (their loved one) and moves to step 2 |
+| `waitlist_submit` | A signup succeeds |
+| `waitlist_error` | The API rejects a signup |
+| `share_native`, `share_copy`, `share_whatsapp`, `share_sms`, `share_email` | Someone shares the site |
+| `partner_click` | Someone clicks "Become a care partner" |
+
+`demo_open`, `waitlist_*` carry a `source` property naming the button that started it (`hero`, `nav`, `compare`, `founding`,
+`final`, `sticky`, `demo-modal`, ...), so you can see which calls to action convert. Every CTA has a `data-cta` attribute for this.
+Events go to `gtag`, `plausible` or `dataLayer`, whichever is on the page. Add your analytics snippet to `<head>` and the events
+start flowing. The privacy policy says the site uses no advertising or tracking cookies, so pick a cookieless tool (such as
+Plausible) or update the policy first.
