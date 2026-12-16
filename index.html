@@ -1,0 +1,567 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TogetherMore — Be there for them, even when you can't</title>
+  <meta name="description" content="TogetherMore creates an AI version of you — your voice, your face, your stories — to keep a loved one with dementia engaged every day, and shows you and their care team how they're really doing. Join the founding 1,000 families.">
+  <link rel="canonical" href="https://togethermore.ai/">
+  <meta name="theme-color" content="#0a0a0a">
+
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="TogetherMore">
+  <meta property="og:url" content="https://togethermore.ai/">
+  <meta property="og:title" content="TogetherMore — Be there for them, even when you can't">
+  <meta property="og:description" content="An AI version of you keeps your loved one with dementia engaged every day — and tracks how they're doing. Join the founding 1,000 families.">
+  <meta property="og:image" content="https://togethermore.ai/images/state-1.webp">
+  <meta name="twitter:card" content="summary_large_image">
+
+  <link rel="icon" type="image/svg+xml" href="images/favicons/favicon.svg">
+  <link rel="icon" type="image/png" sizes="32x32" href="images/favicons/favicon-32x32.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="images/favicons/favicon-180x180.png">
+  <link rel="manifest" href="site.webmanifest">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Urbanist:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="preload" as="image" href="images/hero-bg.webp" type="image/webp">
+  <link rel="stylesheet" href="css/styles.css?v=1">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <!-- ============ NAV ============ -->
+  <header class="nav" data-nav>
+    <div class="nav__inner container">
+      <a class="nav__logo" href="#top" aria-label="TogetherMore home">
+        <img src="images/logo.svg" alt="TogetherMore" width="144" height="48">
+      </a>
+      <nav class="nav__links" aria-label="Primary">
+        <a href="#how">How it works</a>
+        <a href="#benefits">What you get</a>
+        <a href="#founding">Founding 1,000</a>
+        <a href="#trust">Safety</a>
+        <a href="#faq">FAQ</a>
+      </nav>
+      <div class="nav__actions">
+        <button class="btn btn--ghost btn--sm nav__demo" type="button" data-demo-open>
+          <span class="play-dot" aria-hidden="true"></span> Watch demo
+        </button>
+        <a class="btn btn--light btn--sm" href="#waitlist" data-waitlist-open>Claim your spot</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- ============ HERO ============ -->
+    <section class="hero" id="top">
+      <div class="hero__bg" aria-hidden="true"></div>
+      <div class="hero__inner container">
+        <div class="hero__copy">
+          <p class="eyebrow eyebrow--pill">
+            <span class="pulse" aria-hidden="true"></span>
+            Now enrolling our founding 1,000 families
+          </p>
+          <h1 class="hero__title">
+            Be there for them.<br>
+            <span class="gradient-text">Even when you can't.</span>
+          </h1>
+          <p class="hero__lead">
+            TogetherMore creates an AI version of you, with your voice, your face and your stories.
+            It keeps your loved one with dementia company every day and lets you know how they're
+            really doing.
+          </p>
+          <div class="hero__ctas">
+            <a class="btn btn--brand btn--lg" href="#waitlist" data-waitlist-open>
+              Join the founding 1,000 <span class="btn__arrow" aria-hidden="true">→</span>
+            </a>
+            <button class="btn btn--ghost btn--lg" type="button" data-demo-open>
+              <span class="play-dot" aria-hidden="true"></span> Watch the 60-second demo
+            </button>
+          </div>
+          <ul class="hero__assurances">
+            <li>Free to join</li>
+            <li>No credit card</li>
+            <li>Takes 30 seconds</li>
+          </ul>
+        </div>
+
+        <div class="hero__media">
+          <button class="phone" type="button" data-demo-open aria-label="Play the TogetherMore demo video">
+            <video class="phone__video" autoplay muted loop playsinline preload="metadata"
+                   poster="images/demo-poster.webp" aria-hidden="true">
+              <source src="videos/hero-demo.mp4#t=0,6" type="video/mp4">
+            </video>
+            <span class="phone__play" aria-hidden="true"><span></span></span>
+            <span class="phone__tag">Tap to watch with sound</span>
+          </button>
+          <div class="float-card float-card--top" aria-hidden="true">
+            <span class="float-card__dot float-card__dot--green"></span>
+            <div>
+              <strong>Mom had a great chat today</strong>
+              <small>22 min · talked about the lake house</small>
+            </div>
+          </div>
+          <div class="float-card float-card--bottom" aria-hidden="true">
+            <span class="float-card__icon">↗</span>
+            <div>
+              <strong>Interaction consistency</strong>
+              <small>Trend shared with care team</small>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="container">
+        <dl class="stats">
+          <div class="stats__item">
+            <dt class="stats__num">72%</dt>
+            <dd>of families say they lack the time for consistent engagement</dd>
+          </div>
+          <div class="stats__item">
+            <dt class="stats__num">15<span>months</span></dt>
+            <dd>can pass between formal cognitive tests, with little visibility in between</dd>
+          </div>
+          <div class="stats__item">
+            <dt class="stats__num">24/7</dt>
+            <dd>a familiar face and voice, ready whenever your loved one wants to talk</dd>
+          </div>
+        </dl>
+      </div>
+    </section>
+
+    <!-- ============ PROBLEM ============ -->
+    <section class="section section--light" id="why">
+      <div class="container">
+        <div class="section-head reveal">
+          <p class="eyebrow">Why we built TogetherMore</p>
+          <h2>You love them every day.<br>You just can't be there every day.</h2>
+          <p class="section-head__lead">
+            Work, kids and distance get in the way, and the guilt comes with you everywhere. For someone
+            living with dementia, regular warm conversation with familiar people matters. TogetherMore
+            helps close that gap.
+          </p>
+        </div>
+
+        <div class="pain-grid">
+          <article class="pain reveal">
+            <span class="pain__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+            </span>
+            <h3>Not enough hours</h3>
+            <p>Daily calls and visits are the first thing to slip when life gets busy, and it isn't for lack of love.</p>
+          </article>
+          <article class="pain reveal">
+            <span class="pain__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M4 12h4l2-5 4 10 2-5h4"/></svg>
+            </span>
+            <h3>Long, quiet days</h3>
+            <p>Hours without conversation are hard on anyone, and harder on someone whose memory is fading.</p>
+          </article>
+          <article class="pain reveal">
+            <span class="pain__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z"/><circle cx="12" cy="12" r="2.5"/></svg>
+            </span>
+            <h3>Flying blind between appointments</h3>
+            <p>Months can pass between check-ups. By the time anyone notices a change, it has been going on for a while.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ HOW IT WORKS ============ -->
+    <section class="section" id="how">
+      <div class="container">
+        <div class="section-head reveal">
+          <p class="eyebrow">How it works</p>
+          <h2>Four steps to being there,<br><span class="gradient-text">every single day.</span></h2>
+        </div>
+
+        <div class="how">
+          <ol class="steps">
+            <li class="step reveal">
+              <span class="step__num">01</span>
+              <div>
+                <h3>Capture the real you</h3>
+                <p>Record a short session. TogetherMore captures your voice, your look, your body language, your personality and the stories you share.</p>
+              </div>
+            </li>
+            <li class="step reveal">
+              <span class="step__num">02</span>
+              <div>
+                <h3>Your AI version keeps them company</h3>
+                <p>Your loved one has natural video conversations with a familiar face, someone who knows the family's stories and is always glad to see them.</p>
+              </div>
+            </li>
+            <li class="step reveal">
+              <span class="step__num">03</span>
+              <div>
+                <h3>You stay in the loop</h3>
+                <p>Get feedback and highlights after conversations, so you know how they're doing even on days you can't call.</p>
+              </div>
+            </li>
+            <li class="step reveal">
+              <span class="step__num">04</span>
+              <div>
+                <h3>Share trends with their care team</h3>
+                <p>Track signs of cognitive improvement or decline over time, and bring real data to the next appointment.</p>
+              </div>
+            </li>
+          </ol>
+
+          <div class="twin reveal" aria-label="The real you next to your AI version">
+            <figure class="twin__card">
+              <video autoplay muted loop playsinline preload="none" poster="images/onboard-loop-poster.webp" aria-hidden="true">
+                <source src="videos/onboard-loop.mp4" type="video/mp4">
+              </video>
+              <figcaption>Real you</figcaption>
+            </figure>
+            <span class="twin__arrow" aria-hidden="true">→</span>
+            <figure class="twin__card twin__card--ai">
+              <video autoplay muted loop playsinline preload="none" poster="images/right-side-poster.webp" aria-hidden="true">
+                <source src="videos/right-side.mp4" type="video/mp4">
+              </video>
+              <figcaption><span class="spark" aria-hidden="true">✦</span> AI version of you</figcaption>
+            </figure>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ BENEFITS ============ -->
+    <section class="section section--light" id="benefits">
+      <div class="container">
+        <div class="section-head reveal">
+          <p class="eyebrow">What you get</p>
+          <h2>One product, three people who feel the difference.</h2>
+        </div>
+
+        <div class="benefit reveal">
+          <div class="benefit__media">
+            <img src="images/state-1.webp" alt="A loved one on a video call with a family member's AI version on a laptop" width="1360" height="740" loading="lazy" decoding="async">
+          </div>
+          <div class="benefit__copy">
+            <p class="tag tag--purple">For your loved one</p>
+            <h3>A familiar face, whenever they want to talk</h3>
+            <ul class="checks">
+              <li>Conversations with <strong>someone they recognize</strong>, in a voice they know</li>
+              <li>Reminiscing about family stories, people and places that matter to them</li>
+              <li>Patient and warm every time, even when the same question comes up again</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="benefit benefit--flip reveal">
+          <div class="benefit__media benefit__media--plain">
+            <img src="images/state-2.webp" alt="TogetherMore dashboard showing brain activity and cognitive trends over 30 days" width="1362" height="742" loading="lazy" decoding="async">
+          </div>
+          <div class="benefit__copy">
+            <p class="tag tag--blue">For you</p>
+            <h3>Peace of mind, without the guilt</h3>
+            <ul class="checks">
+              <li>Updates and highlights from each conversation</li>
+              <li>Engagement and interaction trends at a glance</li>
+              <li>Be present in their day, even from across the country</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="benefit reveal">
+          <div class="benefit__media">
+            <img src="images/state-3.webp" alt="A doctor reviewing notes with a patient's family member" width="1096" height="792" loading="lazy" decoding="async">
+          </div>
+          <div class="benefit__copy">
+            <p class="tag tag--mix">For their care team</p>
+            <h3>Real signal between appointments</h3>
+            <ul class="checks">
+              <li>Cognitive trends tracked over weeks and months, not one snapshot</li>
+              <li>Share progress with the doctors and caregivers you choose</li>
+              <li>Walk into appointments with observations, not guesses</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ DEMO ============ -->
+    <section class="section demo-band">
+      <div class="container demo-band__inner reveal">
+        <div>
+          <p class="eyebrow">See it for yourself</p>
+          <h2>Watch a real conversation<br>with TogetherMore.</h2>
+          <p class="section-head__lead">It takes 60 seconds, and you'll see why families are signing up.</p>
+          <button class="btn btn--light btn--lg" type="button" data-demo-open>
+            <span class="play-dot play-dot--dark" aria-hidden="true"></span> Play the demo
+          </button>
+        </div>
+        <button class="demo-band__thumb" type="button" data-demo-open aria-label="Play the TogetherMore demo video">
+          <img src="images/demo-poster.webp" alt="" width="640" height="1138" loading="lazy">
+          <span class="phone__play" aria-hidden="true"><span></span></span>
+        </button>
+      </div>
+    </section>
+
+    <!-- ============ FOUNDING 1,000 ============ -->
+    <section class="section founding" id="founding">
+      <div class="container">
+        <div class="founding__card reveal">
+          <div class="founding__glow" aria-hidden="true"></div>
+          <div class="founding__copy">
+            <p class="eyebrow eyebrow--pill"><span class="pulse" aria-hidden="true"></span> Limited to 1,000 families</p>
+            <h2>Become a <span class="gradient-text">Founding Family.</span></h2>
+            <p class="section-head__lead">
+              We're opening TogetherMore to 1,000 families first. Founding Families get in before anyone
+              else, and they'll help shape a product built for people living with dementia and the
+              people who love them.
+            </p>
+
+            <div class="counter" data-counter hidden>
+              <div class="counter__row">
+                <span><strong data-counter-claimed>0</strong> of 1,000 spots claimed</span>
+                <span data-counter-left></span>
+              </div>
+              <div class="counter__bar"><span data-counter-bar></span></div>
+            </div>
+
+            <a class="btn btn--brand btn--lg" href="#waitlist" data-waitlist-open>
+              Claim my founding spot <span class="btn__arrow" aria-hidden="true">→</span>
+            </a>
+            <p class="founding__fine">Free to join. No credit card. Leave anytime.</p>
+          </div>
+
+          <ul class="perks">
+            <li class="perk">
+              <span class="perk__icon" aria-hidden="true">1</span>
+              <div><h3>First access</h3><p>Founding Families are first in line when TogetherMore opens.</p></div>
+            </li>
+            <li class="perk">
+              <span class="perk__icon" aria-hidden="true">♥</span>
+              <div><h3>Founding Family pricing</h3><p>Lock in our best rate as a thank-you for believing in us early.</p></div>
+            </li>
+            <li class="perk">
+              <span class="perk__icon" aria-hidden="true">✦</span>
+              <div><h3>Guided setup</h3><p>We'll help you create your AI version so it feels just right.</p></div>
+            </li>
+            <li class="perk">
+              <span class="perk__icon" aria-hidden="true">✉</span>
+              <div><h3>A direct line to our team</h3><p>Tell us what your family needs. Founding Families shape what we build next.</p></div>
+            </li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ TRUST ============ -->
+    <section class="section section--light" id="trust">
+      <div class="container">
+        <div class="section-head reveal">
+          <p class="eyebrow">Built with care</p>
+          <h2>Your family's trust comes first.</h2>
+          <p class="section-head__lead">An AI version of you is personal. We treat it that way.</p>
+        </div>
+        <div class="trust-grid">
+          <article class="trust reveal">
+            <h3>It's your likeness</h3>
+            <p>Your AI version is created from the session you record, for your loved one, with your permission.</p>
+          </article>
+          <article class="trust reveal">
+            <h3>We never sell your data</h3>
+            <p>We don't sell personal information or share it for third-party advertising. Ever.</p>
+          </article>
+          <article class="trust reveal">
+            <h3>Encrypted in transit</h3>
+            <p>Information you send us travels over HTTPS to our servers and trusted providers.</p>
+          </article>
+          <article class="trust reveal">
+            <h3>Support, not a substitute</h3>
+            <p>TogetherMore adds to real care. It doesn't replace doctors, caregivers or you. It isn't medical advice.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ FAQ ============ -->
+    <section class="section" id="faq">
+      <div class="container container--narrow">
+        <div class="section-head section-head--center reveal">
+          <p class="eyebrow">Questions</p>
+          <h2>Frequently asked questions</h2>
+        </div>
+        <div class="faq reveal">
+          <details>
+            <summary>What exactly is TogetherMore?</summary>
+            <p>TogetherMore creates an AI version of you, with your voice, look, mannerisms and stories. Your loved one with dementia can have natural video conversations with it. You get updates on how they're doing, and you can track engagement and cognitive trends to share with their care team.</p>
+          </details>
+          <details>
+            <summary>Who is it for?</summary>
+            <p>Families caring for a loved one living with dementia, at any stage, who want them to have more connection and conversation than busy schedules or distance allow. When you join, we ask whether your loved one is in the early, middle or severe stage so we can prepare the right experience.</p>
+          </details>
+          <details>
+            <summary>How do I create my AI version?</summary>
+            <p>You record a short session where TogetherMore captures your voice, look, body language and the stories you'd like to share. Founding Families get guided help with this step.</p>
+          </details>
+          <details>
+            <summary>Will it confuse my loved one?</summary>
+            <p>Our goal is comfort and connection: a familiar face, warm conversation and the family stories they love. You know your loved one best, and the trends we surface help you and their care team decide what works for them.</p>
+          </details>
+          <details>
+            <summary>Does it replace calls and visits from me?</summary>
+            <p>No. TogetherMore fills the hours in between. Many families find it gives them more to talk about when they do call or visit, because they know what's been on their loved one's mind.</p>
+          </details>
+          <details>
+            <summary>Is this medical advice or a diagnosis?</summary>
+            <p>No. TogetherMore is not a medical service. Trends are there to support conversations with qualified healthcare professionals, not to replace them.</p>
+          </details>
+          <details>
+            <summary>What does it cost?</summary>
+            <p>Joining the waitlist is free and needs no credit card. Founding Families will be the first to hear about pricing and will get our best Founding Family rate.</p>
+          </details>
+          <details>
+            <summary>What happens after I join?</summary>
+            <p>You're on the list. As spots open, we'll email you to help you get set up, and Founding Families go first.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ FINAL CTA ============ -->
+    <section class="final">
+      <div class="final__bg" aria-hidden="true"></div>
+      <div class="container final__inner reveal">
+        <h2>They remember the people<br>who show up. <span class="gradient-text">Keep showing up.</span></h2>
+        <p class="section-head__lead">Join the founding 1,000 families bringing more connection into the lives of people living with dementia.</p>
+        <a class="btn btn--brand btn--lg" href="#waitlist" data-waitlist-open>
+          Claim my founding spot <span class="btn__arrow" aria-hidden="true">→</span>
+        </a>
+        <p class="final__share">
+          Know a family who needs this?
+          <button class="link-btn" type="button" data-share>Share TogetherMore</button>
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <!-- ============ FOOTER ============ -->
+  <footer class="footer">
+    <div class="container footer__inner">
+      <img src="images/logo.svg" alt="TogetherMore" width="120" height="40" loading="lazy">
+      <p class="footer__tag">Be there for them, even when you can't.</p>
+      <nav class="footer__links" aria-label="Footer">
+        <a href="mailto:hello@togethermore.ai">hello@togethermore.ai</a>
+        <a href="terms.html">Terms &amp; Conditions</a>
+        <a href="privacy.html">Privacy Policy</a>
+      </nav>
+      <p class="footer__legal">TogetherMore is not a medical service and does not provide medical advice. © <span data-year>2026</span> TogetherMore. All rights reserved.</p>
+    </div>
+  </footer>
+
+  <!-- Sticky mobile CTA -->
+  <div class="sticky-cta" data-sticky-cta>
+    <a class="btn btn--brand btn--block" href="#waitlist" data-waitlist-open>Join the founding 1,000 →</a>
+  </div>
+
+  <!-- ============ DEMO MODAL ============ -->
+  <div class="modal modal--video" data-demo-modal aria-hidden="true">
+    <div class="modal__backdrop" data-demo-close></div>
+    <div class="modal__dialog modal__dialog--video" role="dialog" aria-modal="true" aria-label="TogetherMore demo video">
+      <button class="modal__close" type="button" data-demo-close aria-label="Close video">×</button>
+      <video class="modal__video" data-demo-video playsinline controls preload="none" poster="images/demo-poster.webp">
+        <source src="videos/hero-demo.mp4" type="video/mp4">
+      </video>
+      <a class="btn btn--brand btn--block" href="#waitlist" data-waitlist-open>Join the founding 1,000 →</a>
+    </div>
+  </div>
+
+  <!-- ============ WAITLIST MODAL ============ -->
+  <div class="modal" data-waitlist-modal aria-hidden="true">
+    <div class="modal__backdrop" data-waitlist-close></div>
+    <div class="modal__dialog" role="dialog" aria-modal="true" aria-labelledby="waitlist-title">
+      <button class="modal__close" type="button" data-waitlist-close aria-label="Close">×</button>
+
+      <div data-waitlist-body>
+        <p class="eyebrow eyebrow--pill eyebrow--dark"><span class="pulse" aria-hidden="true"></span> Founding 1,000 families</p>
+        <h2 class="modal__title" id="waitlist-title">Claim your founding spot</h2>
+        <p class="modal__sub">A few details so we can prepare your AI version.</p>
+
+        <div class="notice" data-waitlist-notice hidden>
+          <p>You're already on the list<span data-waitlist-notice-email-suffix></span>. 🎉</p>
+          <button type="button" class="link-btn" data-waitlist-notice-dismiss>Add another family member</button>
+        </div>
+
+        <form class="form" data-waitlist-form novalidate
+              data-waitlist-endpoint="https://api.iankoncevich.com/api/waitlist/submit-lead.php">
+          <div class="hp" aria-hidden="true">
+            <label>Website (leave blank) <input type="text" name="website" tabindex="-1" autocomplete="off"></label>
+          </div>
+
+          <div class="form__row">
+            <label class="field">
+              <span>Your name</span>
+              <input type="text" name="name" autocomplete="name" required data-waitlist-input>
+              <small class="field__error" data-error-for="name"></small>
+            </label>
+            <label class="field">
+              <span>Your email</span>
+              <input type="email" name="email" autocomplete="email" inputmode="email" required data-waitlist-input>
+              <small class="field__error" data-error-for="email"></small>
+            </label>
+          </div>
+
+          <div class="form__row form__row--3">
+            <label class="field">
+              <span>Loved one's name</span>
+              <input type="text" name="careName" autocomplete="off" required data-waitlist-input>
+              <small class="field__error" data-error-for="careName"></small>
+            </label>
+            <label class="field field--age">
+              <span>Their age</span>
+              <input type="number" name="careAge" min="0" max="120" step="1" inputmode="numeric" required data-waitlist-input>
+              <small class="field__error" data-error-for="careAge"></small>
+            </label>
+          </div>
+
+          <fieldset class="field field--choices">
+            <legend>Dementia stage</legend>
+            <div class="choices">
+              <label class="choice"><input type="radio" name="dementia" value="early" data-waitlist-input><span>Early</span></label>
+              <label class="choice"><input type="radio" name="dementia" value="middle" data-waitlist-input><span>Middle</span></label>
+              <label class="choice"><input type="radio" name="dementia" value="severe" data-waitlist-input><span>Severe</span></label>
+            </div>
+            <small class="field__error" data-error-for="dementia"></small>
+          </fieldset>
+
+          <button class="btn btn--brand btn--lg btn--block" type="submit">
+            <span class="btn__label">Claim my founding spot</span>
+            <span class="spinner" aria-hidden="true"></span>
+          </button>
+          <p class="form__submit-error" data-waitlist-submit-error role="alert"></p>
+          <p class="form__fine">
+            By joining you agree to our <a href="terms.html" target="_blank" rel="noopener">Terms</a> and
+            <a href="privacy.html" target="_blank" rel="noopener">Privacy Policy</a>. We never sell your data.
+          </p>
+        </form>
+      </div>
+
+      <div class="success" data-waitlist-success hidden>
+        <div class="success__badge" aria-hidden="true">♥</div>
+        <h2 class="modal__title">You're a Founding Family.</h2>
+        <p class="modal__sub">We'll be in touch at <strong data-waitlist-success-email></strong> as soon as your spot opens.</p>
+        <div class="success__share">
+          <p><strong>Know another family who needs this?</strong> Share TogetherMore with a sibling, cousin or friend who's caring for someone too.</p>
+          <div class="success__actions">
+            <button class="btn btn--brand" type="button" data-share>Share with family</button>
+            <button class="btn btn--outline" type="button" data-copy-link>Copy link</button>
+          </div>
+        </div>
+        <button class="link-btn" type="button" data-waitlist-close>Back to site</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" data-toast role="status" aria-live="polite"></div>
+
+  <script src="js/config.js?v=1"></script>
+  <script src="js/main.js?v=1" defer></script>
+  <script src="js/waitlist.js?v=1" defer></script>
+</body>
+</html>

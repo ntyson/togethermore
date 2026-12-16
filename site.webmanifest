@@ -1,0 +1,22 @@
+{
+  "name": "TogetherMore",
+  "short_name": "TogetherMore",
+  "description": "An AI version of you keeps loved ones with dementia engaged, captures cognitive trends, and shares them with your care team.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0a0a0a",
+  "theme_color": "#0a0a0a",
+  "icons": [
+    {
+      "src": "images/favicons/favicon-180x180.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    },
+    {
+      "src": "images/favicons/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
