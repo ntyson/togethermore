@@ -46,6 +46,8 @@ const useSimliForNewClones = config.hasSimli && !config.hasAnam && !config.hasTa
 const activeConversations = new Map(); // Tavus conversation_id -> clone id
 // How many AI versions a (non-admin) user may make. Each one costs a voice clone and face training.
 const MAX_PER_USER = Number(process.env.MAX_AI_VERSIONS_PER_USER) || 3;
+// The longest one conversational turn may take (hearing, thinking, speaking) before it is given up on.
+const TURN_TIMEOUT_MS = 45_000;
 
 // Postgres when DATABASE_URL is set (Railway); otherwise JSON files in DATA_DIR (local development).
 const pool = process.env.DATABASE_URL ? await connect(process.env.DATABASE_URL) : null;
@@ -437,12 +439,30 @@ async function respond(res, clone, history, audioFile, req, tavusConversationId 
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("X-Accel-Buffering", "no");
   res.flushHeaders?.();
-  const send = (obj) => res.write(JSON.stringify(obj) + "\n");
+  const send = (obj) => !res.writableEnded && res.write(JSON.stringify(obj) + "\n");
 
   const abort = new AbortController();
   res.on("close", () => {
     if (!res.writableEnded) abort.abort();
   });
+  // Where the turn is, with timings, for the log line at the end and the timeout message.
+  const t0 = Date.now();
+  const steps = [];
+  let stage = audioFile ? "speech-to-text" : "Claude";
+  const mark = (name) => steps.push(`${name} ${Date.now() - t0}ms`);
+  // A turn should never hang: give up after TURN_TIMEOUT_MS and say which step was stuck.
+  const face = tavusConversationId ? "tavus" : req.body?.face || "browser";
+  let timedOut = false;
+  const deadline = setTimeout(() => {
+    timedOut = true;
+    console.error(`turn ${clone.id.slice(0, 8)} timed out (${face}) at ${stage}: ${steps.join(", ") || "no progress"}`);
+    if (!res.writableEnded) {
+      send({ type: "error", error: `No answer after ${TURN_TIMEOUT_MS / 1000} seconds: stuck at ${stage}.` });
+      res.end();
+    }
+    abort.abort();
+  }, TURN_TIMEOUT_MS);
+  res.on("close", () => clearTimeout(deadline));
 
   try {
     if (!config.hasAnthropic) throw new Error("ANTHROPIC_API_KEY is not set on the server.");
@@ -450,8 +470,8 @@ async function respond(res, clone, history, audioFile, req, tavusConversationId 
 
     const messages = [...history];
     if (audioFile) {
-      const t0 = Date.now();
       const { text, reason, billed } = await transcribeTurn(audioFile, abort.signal);
+      mark("heard");
       if (billed) usage.record("elevenlabs", "stt", wavSeconds(audioFile.buffer), who(clone));
       send({ type: "transcript", text, ms: Date.now() - t0 });
       if (!text || /^[([].*[)\]]$/.test(text)) {
@@ -461,6 +481,7 @@ async function respond(res, clone, history, audioFile, req, tavusConversationId 
         return res.end();
       }
       messages.push({ role: "user", content: text });
+      stage = "Claude";
     } else {
       messages.push({ role: "user", content: GREETING_CUE });
     }
@@ -495,6 +516,7 @@ async function respond(res, clone, history, audioFile, req, tavusConversationId 
 
     for await (const event of stream) {
       if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
+        if (!reply) mark("first words");
         reply += event.delta.text;
         send({ type: "text", delta: event.delta.text });
         for (const sentence of splitter.push(event.delta.text)) audioQueue.say(sentence);
@@ -511,14 +533,29 @@ async function respond(res, clone, history, audioFile, req, tavusConversationId 
       const rest = splitter.flush();
       if (rest) audioQueue.say(rest);
     }
+    mark("reply written");
+    stage = "the cloned voice (ElevenLabs)";
     await audioQueue.finish();
-    if (echo && !abort.signal.aborted) await echo.end();
+    mark("voice done");
+    if (echo && !abort.signal.aborted) {
+      stage = "sending the voice to the HD face (Tavus)";
+      await echo.end();
+      mark("sent to Tavus");
+    }
+    if (timedOut) return;
     send({ type: "done", reply: reply.trim(), userText: audioFile ? messages[messages.length - 1].content : null });
+    console.log(`turn ${clone.id.slice(0, 8)} ok (${face}): ${steps.join(", ")}`);
   } catch (err) {
-    if (abort.signal.aborted) return res.end();
-    console.error("turn failed", err);
-    send({ type: "error", error: friendlyError(err) });
+    if (timedOut) return;
+    if (abort.signal.aborted) {
+      clearTimeout(deadline);
+      return res.end();
+    } else {
+      console.error(`turn ${clone.id.slice(0, 8)} failed (${face}) at ${stage}: ${steps.join(", ") || "no progress"}`, err);
+      send({ type: "error", error: friendlyError(err) });
+    }
   }
+  clearTimeout(deadline);
   res.end();
 }
 

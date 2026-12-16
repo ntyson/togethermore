@@ -14,6 +14,7 @@ async function call(method, path, body, what) {
     method,
     headers: headers(body ? { "Content-Type": "application/json" } : {}),
     body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(20_000), // never let a stuck request hang a call
   });
   const text = await res.text().catch(() => "");
   if (!res.ok) {

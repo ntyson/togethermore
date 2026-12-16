@@ -546,9 +546,10 @@ async function runTurn(kind, wav) {
     body.append("history", JSON.stringify(history));
     if (tavusConversationId) body.append("tavusConversationId", tavusConversationId);
     if (lovedOne) body.append("lovedOneId", lovedOne.id);
+    if (face) body.append("face", face.kind);
   } else {
     headers = { "Content-Type": "application/json" };
-    body = JSON.stringify({ tavusConversationId, lovedOneId: lovedOne?.id });
+    body = JSON.stringify({ tavusConversationId, lovedOneId: lovedOne?.id, face: face?.kind });
   }
 
   let userText = null;
@@ -557,10 +558,24 @@ async function runTurn(kind, wav) {
   el.caption.textContent = "";
   playbackEndsAt = performance.now();
 
+  // If the server goes quiet for this long, give up on the turn instead of waiting forever.
+  const turn = current;
+  let stalled = false;
+  let watchdog;
+  const quiet = () => {
+    clearTimeout(watchdog);
+    watchdog = setTimeout(() => {
+      stalled = true;
+      turn.abort();
+    }, 60000);
+  };
+  quiet();
+
   try {
     const res = await fetch(`/api/clones/${id}/${kind}`, { method: "POST", body, headers, signal: current.signal });
     if (!res.ok || !res.body) throw new Error((await res.json().catch(() => ({}))).error || `Request failed (${res.status})`);
     for await (const msg of ndjson(res.body)) {
+      quiet();
       if (msg.type === "transcript") {
         userText = msg.text;
         if (userText) addLog(lovedOne?.label || clone.lovedOneName, userText, true);
@@ -593,13 +608,15 @@ async function runTurn(kind, wav) {
       }
     }
   } catch (err) {
-    if (err.name !== "AbortError") {
+    if (stalled || err.name !== "AbortError") {
+      if (stalled) err = new Error("No answer from the server for a minute.");
       console.error(err);
       el.notes.textContent = `Problem: ${err.message}`;
       setStatus("Something went wrong — try again", "bad");
       failed = true;
     }
   } finally {
+    clearTimeout(watchdog);
     current = null;
     busy = false;
     setTimeout(() => {
