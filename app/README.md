@@ -42,8 +42,8 @@ product decision differs.
 - **Simli (legacy):** the browser feeds PCM to `simli-client`. It's only used for new AI versions when neither Anam nor Tavus is set.
 
 Tavus has to **download** the training video, so the server serves it at `/media/<64 random hex chars>.mp4`. That path
-is exempt from the demo password, expires after 48 hours, and the file is **deleted** as soon as Tavus has finished with it
-(HD ready, or failed).
+is exempt from the demo password. Training videos are kept for **7 days** (so the HD face can be retried or the video
+reused), then deleted by an hourly sweep. Deleting an AI version deletes its video at once.
 
 ## Run locally
 
@@ -99,7 +99,7 @@ from `localhost`. Set `PUBLIC_URL` to a public tunnel URL if you want to test th
 | `POST /api/clones/:id/session/end` | JSON `{ conversationId }`: ends a Tavus conversation |
 | `POST /api/clones/:id/greet` | Opening line, streamed. JSON `{ tavusConversationId? }` |
 | `POST /api/clones/:id/turn` | Multipart `audio` (WAV) + `history` (JSON) + optional `tavusConversationId`. Streams NDJSON: `transcript`, `text`, `sentence`, `audio` (`pcm` base64, or just `bytes` when the audio went to Tavus), `done`, `error` |
-| `GET /media/:file` | Training video for Tavus to download (no password, random name, 48 h) |
+| `GET /media/:file` | Training video for Tavus to download (no password, random name, 7 days) |
 
 ## Costs and limits to know
 

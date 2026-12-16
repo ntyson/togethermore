@@ -8,6 +8,8 @@
 // Simli (legacy) > voice only. The voice (ElevenLabs) and the conversation (Claude) never change.
 import * as anam from "./anam.js";
 import * as tavus from "./tavus.js";
+import fs from "node:fs/promises";
+import path from "node:path";
 
 const STALE_MS = 10 * 60 * 1000; // a job still "creating" after this was lost to a restart
 const TAVUS_POLL_MS = 30 * 1000;
@@ -63,8 +65,7 @@ export function startTavusJob({ store, id, label, videoUrl }) {
       store.patch(id, (c) => {
         c.faces.tavus = { status: "failed", error: message(err) };
       }),
-    )
-    .finally(() => cleanupVideoIfDone(store, id));
+    );
 }
 
 // The HD face can be retried after a failure (e.g. a billing problem on the Tavus account).
@@ -84,7 +85,6 @@ export async function refreshFaces({ store, clone, config }) {
         if (stale(c.faces[k])) c.faces[k] = { status: "failed", error: "Interrupted by a server restart." };
       }
     });
-    await cleanupVideoIfDone(store, clone.id);
   }
 
   const t = clone.faces.tavus;
@@ -102,26 +102,32 @@ export async function refreshFaces({ store, clone, config }) {
       else if (face.status === "completed") Object.assign(next, { status: "preview", previewAt: prev.previewAt || now() });
       c.faces.tavus = next;
     });
-    await cleanupVideoIfDone(store, clone.id);
   } catch (err) {
     console.warn("tavus status check failed", message(err));
   }
   return clone;
 }
 
-// The training video only needs to stay downloadable until Tavus has finished with it.
-async function cleanupVideoIfDone(store, id) {
-  const c = await store.get(id);
-  if (!c?.video?.file) return;
-  const t = c.faces?.tavus;
-  // Keep the video after a failure so "Retry HD face" can reuse it; it's deleted once HD is ready
-  // (or with the AI version).
-  const done = !t || t.status === "off" || t.status === "ready";
-  if (!done) return;
-  await store.removeVideo(c.video.file);
-  await store.patch(id, (x) => {
-    x.video = { ...x.video, file: null, removedAt: now() };
-  });
+// Training videos are kept for VIDEO_KEEP_DAYS after upload (so the HD face can be retried or the
+// video reused), then deleted by sweepOldVideos. Deleting an AI version deletes its video at once.
+export const VIDEO_KEEP_DAYS = 7;
+export async function sweepOldVideos(store) {
+  const cutoff = Date.now() - VIDEO_KEEP_DAYS * 24 * 3600 * 1000;
+  let removed = 0;
+  for (const name of await fs.readdir(store.uploadsDir).catch(() => [])) {
+    const file = path.join(store.uploadsDir, name);
+    const st = await fs.stat(file).catch(() => null);
+    if (st?.isFile() && st.mtimeMs < cutoff) {
+      await fs.rm(file, { force: true });
+      removed++;
+    }
+  }
+  for (const c of await store.list()) {
+    if (!c.video?.file) continue;
+    const exists = await fs.stat(store.videoPath(c.video.file) || "").then(() => true, () => false);
+    if (!exists) await store.patch(c.id, (x) => (x.video = { ...x.video, file: null, removedAt: now() }));
+  }
+  if (removed) console.log(`deleted ${removed} training video(s) older than ${VIDEO_KEEP_DAYS} days`);
 }
 
 // Which faces can this clone use right now, best first?

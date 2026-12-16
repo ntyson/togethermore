@@ -19,7 +19,7 @@ import * as eleven from "./lib/elevenlabs.js";
 import * as simli from "./lib/simli.js";
 import * as anam from "./lib/anam.js";
 import * as tavus from "./lib/tavus.js";
-import { initialFaces, startFaceJobs, startTavusJob, canRetryTavus, refreshFaces, availableFaces, pickFace, faceSummary } from "./lib/faces.js";
+import { initialFaces, startFaceJobs, startTavusJob, canRetryTavus, sweepOldVideos, VIDEO_KEEP_DAYS, refreshFaces, availableFaces, pickFace, faceSummary } from "./lib/faces.js";
 import { buildSystemPrompt } from "./lib/persona.js";
 import { SentenceSplitter } from "./lib/sentences.js";
 
@@ -37,7 +37,6 @@ const config = {
 };
 // Simli was the original face provider (4-hour build). It's only used when neither Anam nor Tavus is set.
 const useSimliForNewClones = config.hasSimli && !config.hasAnam && !config.hasTavus;
-const VIDEO_LINK_HOURS = 48; // Tavus needs the training video downloadable for 24h after submission
 const activeConversations = new Map(); // Tavus conversation_id -> clone id
 
 const store = new Store(DATA_DIR);
@@ -89,7 +88,7 @@ app.get("/media/:file", async (req, res) => {
   if (!file) return res.status(404).end();
   try {
     const st = await fs.stat(file);
-    if (Date.now() - st.mtimeMs > VIDEO_LINK_HOURS * 3600 * 1000) return res.status(404).end();
+    if (Date.now() - st.mtimeMs > VIDEO_KEEP_DAYS * 24 * 3600 * 1000) return res.status(404).end();
   } catch {
     return res.status(404).end();
   }
@@ -160,7 +159,7 @@ app.post(
       if (!video) tavusSkipReason = "No training video was uploaded.";
       else if (shortSide && shortSide < 1080) tavusSkipReason = `The video is ${shortSide}p. The HD face needs 1080p or higher.`;
       const faces = initialFaces(config, { hasVideoForTavus: !tavusSkipReason, tavusSkipReason });
-      keepVideo = faces.tavus.status === "creating";
+      keepVideo = Boolean(video); // kept for VIDEO_KEEP_DAYS, see sweepOldVideos
 
       // Legacy Simli face (hours), only when it's the only face provider configured.
       let face = { status: "skipped", faceId: null, error: null };
@@ -234,7 +233,6 @@ app.post("/api/clones/:id/faces/tavus/retry", createUpload.single("video"), asyn
     if (t.palId) await tavus.deletePal(t.palId).catch(() => {});
     if (t.faceId) await tavus.deleteFace(t.faceId).catch(() => {});
     const name = upload ? upload.filename : clone.video.file;
-    if (!upload) await fs.utimes(file, new Date(), new Date()); // keep the media link fresh
     const updated = await store.patch(clone.id, (c) => {
       if (upload && c.video?.file && c.video.file !== upload.filename) store.removeVideo(c.video.file).catch(() => {});
       if (upload) c.video = { file: upload.filename, width: w || null, height: h || null, bytes: upload.size, mimetype: upload.mimetype };
@@ -627,13 +625,21 @@ function publicClone(c) {
 }
 
 function friendlyError(err) {
+  const perm = /missing the permission (\w+)/.exec(err?.message || "");
+  if (perm && /ElevenLabs/.test(err.message))
+    return `The ElevenLabs API key doesn't have the "${perm[1].replace(/_/g, " ")}" permission. In ElevenLabs, edit the API key and turn it on (or make a new key with it), then update ELEVENLABS_API_KEY in Railway.`;
   if (err instanceof Anthropic.AuthenticationError) return "The Anthropic API key was rejected.";
   if (err instanceof Anthropic.RateLimitError) return "Claude is rate limited right now. Try again in a moment.";
   if (err instanceof Anthropic.APIError) return `Claude error ${err.status}: ${err.message}`;
   return String(err?.message || err);
 }
 
-app.listen(PORT, "0.0.0.0", () => {
+// Delete training videos older than VIDEO_KEEP_DAYS: once at start, then hourly.
+const sweep = () => sweepOldVideos(store).catch((err) => console.warn("video sweep failed", err.message));
+setTimeout(sweep, 10_000);
+setInterval(sweep, 3600 * 1000).unref();
+
+const server = app.listen(PORT, "0.0.0.0", () => {
   console.log(`TogetherMore clone demo on http://localhost:${PORT}`);
   console.log(`  Claude: ${config.hasAnthropic ? MODEL : "MISSING ANTHROPIC_API_KEY"}`);
   console.log(`  ElevenLabs: ${config.hasEleven ? "ok" : "MISSING ELEVENLABS_API_KEY"}`);
@@ -642,3 +648,14 @@ app.listen(PORT, "0.0.0.0", () => {
   console.log(`  Simli: ${config.hasSimli ? (useSimliForNewClones ? "ok" : "ok (existing clones only)") : "not set"}`);
   console.log(`  Data: ${DATA_DIR}${DEMO_PASSWORD ? " | password protected" : ""}`);
 });
+
+// Railway stops the old container with SIGTERM on every deploy. Exit cleanly (code 0) so the old
+// deployment isn't reported as "crashed": stop taking new requests, give open ones a moment, then exit.
+for (const signal of ["SIGTERM", "SIGINT"]) {
+  process.once(signal, () => {
+    console.log(`${signal} received: shutting down cleanly`);
+    server.close(() => process.exit(0));
+    server.closeIdleConnections?.();
+    setTimeout(() => process.exit(0), 3000).unref();
+  });
+}

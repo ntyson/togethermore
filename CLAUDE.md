@@ -65,7 +65,8 @@ integration. There is no Railway CLI or token in our dev sessions, so deploys on
    - **Voice:** ElevenLabs Instant Voice Clone. Ready in seconds.
    - **Quick face:** Anam Cara-4 from a still frame. About a minute, no watermark.
    - **HD face:** Tavus Phoenix-4.5 from the video. A watermarked preview in minutes, full HD after a few hours of training.
-     Needs a video of **1080p or higher**. Tavus downloads it from `/media/<random>.mp4`, which is deleted once Tavus is done.
+     Needs a video of **1080p or higher**. Tavus downloads it from `/media/<random>.mp4`. Training videos are **kept 7 days** (for HD retries or reuse), then
+     deleted by an hourly sweep (`sweepOldVideos` in `lib/faces.js`).
 3. **Talk** (`/talk/:id`): the browser detects speech → server transcribes it (ElevenLabs Scribe) → Claude replies
    (`claude-opus-5-5`, streamed) → each sentence is spoken in the cloned voice → the best ready face lip-syncs it:
    HD Tavus > Anam > Tavus preview > Simli > voice only. Tavus and Anam are **renderers only**: Claude and ElevenLabs always
@@ -78,8 +79,9 @@ integration. There is no Railway CLI or token in our dev sessions, so deploys on
 | Demo (`/app`) | `ANTHROPIC_API_KEY`, `ELEVENLABS_API_KEY`, `ANAM_API_KEY`, `TAVUS_API_KEY`, `DEMO_PASSWORD`, `DATA_DIR=/data` (optional: `SIMLI_API_KEY`, `PUBLIC_URL`, `CLAUDE_MODEL`, `ANAM_AVATAR_MODEL`) |
 | Site (`/`) | none needed |
 
-The demo service needs a **volume mounted at `/data`** so AI versions survive redeploys. A deploy log showing `SIGTERM` right after a
-new deploy starts is normal: Railway is stopping the old container.
+The demo service needs a **volume mounted at `/data`** so AI versions survive redeploys. Both services are started directly with `node`
+(site: `start.mjs`, demo: `server.js`), not `npm start`, and exit with code 0 on `SIGTERM`. Railway sends that
+when it stops the old container on each deploy. Through npm, that showed up as a "Deployment crashed" every time.
 
 ## External services
 
@@ -113,7 +115,7 @@ new deploy starts is normal: Railway is stopping the old container.
 - **Debugging a call:** open `/api/clones/<id>/selftest` on the demo. It runs voice → speech-to-text → Claude on their own and
   prints which step fails and why. The call page also shows the reason in small print when a turn isn't understood.
 - **HD face failed** (e.g. Tavus billing)? The call page shows **Retry HD face**. It reuses the kept training video, or asks
-  for it again if it was already deleted. Videos are now kept after a failure and deleted once HD is ready.
+  for it again if it was already deleted. Videos are kept for 7 days.
 - The call page has a **Quick / HD** toggle on the video that switches faces live.
 - **The Anam and Tavus face integrations have not yet been run against the real APIs.** They were built from the docs and
   tested with mocks. The first real run should check:

@@ -1,0 +1,20 @@
+// Marketing site server. Serves public/ with the settings in public/serve.json (same as the `serve`
+// CLI), and exits cleanly on SIGTERM so Railway doesn't mark the old deployment "crashed" on redeploy.
+import http from "node:http";
+import fs from "node:fs";
+import handler from "serve-handler";
+
+const config = { ...JSON.parse(fs.readFileSync(new URL("./public/serve.json", import.meta.url))), public: "public" };
+const port = Number(process.env.PORT) || 3000;
+
+const server = http.createServer((req, res) => handler(req, res, config));
+server.listen(port, "0.0.0.0", () => console.log(`TogetherMore site on http://0.0.0.0:${port}`));
+
+for (const signal of ["SIGTERM", "SIGINT"]) {
+  process.once(signal, () => {
+    console.log(`${signal} received: shutting down cleanly`);
+    server.close(() => process.exit(0));
+    server.closeIdleConnections?.();
+    setTimeout(() => process.exit(0), 3000).unref();
+  });
+}

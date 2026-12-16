@@ -18,7 +18,7 @@ Then open http://localhost:3000.
 
 ## Deploy on Railway
 
-The repo is ready for Railway with no extra settings. `npm start` serves `public/` on Railway's `$PORT`, and `railway.json`
+The repo is ready for Railway with no extra settings. `node start.mjs` serves `public/` on Railway's `$PORT`, and `railway.json`
 sets the start command, a health check on `/` and restart on failure.
 
 1. In Railway, click **New Project → Deploy from GitHub repo** and pick `ntyson/togethermore`.
