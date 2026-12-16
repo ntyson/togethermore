@@ -5,7 +5,8 @@
 
 The marketing and waitlist site for [togethermore.ai](https://togethermore.ai). It's built to bring in the **founding 1,000 families**.
 
-Plain static HTML/CSS/JS in `public/`, served by [`serve`](https://www.npmjs.com/package/serve). There's no build step.
+Plain static HTML/CSS/JS in `public/`, served by a small Node server (`start.mjs`) that also saves waitlist signups to
+Postgres (`waitlist.mjs`). There's no build step.
 
 ## Run locally
 
@@ -14,12 +15,13 @@ npm install
 npm start
 ```
 
-Then open http://localhost:3000.
+Then open http://localhost:3000. To save signups locally, start it with `DATABASE_URL=postgresql://…` pointing at any
+Postgres database; the `waitlist` table is created on first start.
 
 ## Deploy on Railway
 
-The repo is ready for Railway with no extra settings. `node start.mjs` serves `public/` on Railway's `$PORT`, and `railway.json`
-sets the start command, a health check on `/` and restart on failure.
+`node start.mjs` serves `public/` on Railway's `$PORT`, and `railway.json` sets the start command, a health check on `/` and
+restart on failure. Signups need a Postgres database: see [Waitlist database](#waitlist-database).
 
 1. In Railway, click **New Project → Deploy from GitHub repo** and pick `ntyson/togethermore`.
 2. In the service's **Settings → Source**, set the branch to deploy from (e.g. `main` once this is merged).
@@ -35,31 +37,63 @@ From then on, every push to that branch redeploys.
 | `public/index.html` | The landing page: hero, how it works, "never a replacement for family", what it brings, Founding 1,000, FAQ (with FAQPage structured data), final call to action |
 | `public/terms.html`, `public/privacy.html` | Legal pages (text copied word for word from the current site) |
 | `public/css/styles.css` | All styles |
-| `public/js/config.js` | **Settings you can edit**: waitlist API, founding counter, share text and email subject |
+| `public/js/config.js` | **Settings you can edit**: where the form posts, founding counter, share text and email subject |
 | `public/js/main.js` | Nav, scroll reveals, founding counter, modal helper, share links (WhatsApp, text, email, copy), analytics hook |
 | `public/js/waitlist.js` | Two-step waitlist form: who it's for, then you (validation + submit) |
 | `public/images/`, `public/videos/` | Brand assets (videos re-encoded to MP4 for faster loading) |
 | `public/serve.json` | Serves `index.html` at `/`, turns off directory listings, caching and security headers |
-| `package.json`, `railway.json` | Server and Railway deploy config |
+| `start.mjs` | The server: static files from `public/`, plus `POST /api/waitlist` |
+| `waitlist.mjs` | Checks each signup and saves it to Postgres; also passes it on to the old waitlist API |
+| `package.json`, `railway.json` | Dependencies and Railway deploy config |
 
-## Waitlist backend
+## Waitlist database
 
-The form has two steps (who it's for, then you) but sends **one** request at the end, with the same JSON the current site
-sends to
-`https://api.iankoncevich.com/api/waitlist/submit-lead.php`:
+The form has two steps (who it's for, then you) and sends **one** request at the end, to this site's own `POST /api/waitlist`:
 
 ```json
-{ "name": "", "email": "", "careName": "", "careAge": "82", "dementia": "early|middle|severe", "website": "", "openedAt": 0 }
+{ "name": "", "email": "", "careName": "", "careAge": "82", "help": "a-little|some|a-lot", "website": "", "openedAt": 0,
+  "source": "hero", "attribution": { "utm_source": "", "utm_campaign": "", "referrer": "", "landingPage": "/?utm_source=…" } }
 ```
 
-The site never mentions dementia (see "Wording rules" below), but the API still requires the `dementia` field. The form asks
-**"How much help do they need day to day?"** and sends the answer in that field: *A little* → `early`, *Some* → `middle`,
-*A lot* → `severe` (`HELP_TO_API` in `public/js/waitlist.js`). When the API is changed to take a neutral field name, update
-that mapping. A server error for `dementia` is shown on the "help" question.
+`waitlist.mjs` checks it with the same rules as the form, then saves it to the **`waitlist` table** in Postgres. The answer is
+`{ "success": true }`, or `{ "success": false, "error": "…", "fields": { "email": "…" } }` (shown next to each field).
 
-`website` is a honeypot field and `openedAt` is the time the form was opened. The page expects `{ "success": true }`, or
-`{ "success": false, "error": "…", "fields": { "email": "…" } }`.
-If the site is served from a domain other than togethermore.ai, make sure the API allows that origin (CORS).
+- **One row per email** (any letter case). If someone signs up again, their row is updated and `submissions` goes up by one.
+  Where they first came from (`source`, `utm_*`, `referrer`, `landing_page`) is kept from their first signup.
+- `help` is the answer to "How much help do they need day to day?": `a-little`, `some` or `a-lot`.
+- `source` is the button that opened the form (`hero`, `nav`, `founding`, `final`, `sticky`). The `utm_*` columns come from the
+  link they arrived on, so tag ad and email links like `https://togethermore.ai/?utm_source=facebook&utm_campaign=founding`.
+- Spam protection: a hidden honeypot field (bots that fill it are told "success" and nothing is saved), and at most 10 signups
+  per IP address every 10 minutes.
+- Logs never include names or emails, only row numbers.
+
+### Set it up on Railway (once)
+
+1. In the **TogetherMore** project, click **Create → Database → PostgreSQL**.
+2. Open the site service, go to **Variables**, and add `DATABASE_URL` with the value `${{Postgres.DATABASE_URL}}` (a reference
+   to the new database; Railway suggests it when you start typing). Railway redeploys the site.
+3. The site's deploy logs should say `waitlist: saving signups to Postgres`. The table is created automatically.
+
+### See the signups
+
+Open the Postgres service in Railway and look at the `waitlist` table in its data view, or run SQL there:
+
+```sql
+SELECT count(*) FROM waitlist;
+SELECT created_at, name, email, care_name, care_age, help, source, utm_source FROM waitlist ORDER BY created_at DESC;
+SELECT coalesce(utm_source, 'direct') AS channel, count(*) FROM waitlist GROUP BY 1 ORDER BY 2 DESC;
+```
+
+### The old waitlist API
+
+Every signup is also passed on to the waitlist API the site used before
+(`https://api.iankoncevich.com/api/waitlist/submit-lead.php`), so whatever that system does keeps working. The server
+sends it in that API's format: `help` goes in its required `dementia` field (*A little* → `early`, *Some* → `middle`, *A lot* →
+`severe`). The browser never sees that field name. `forwarded_at` records when it was accepted.
+
+- With a database, the database is the record: if the old API refuses or is down, the signup still succeeds.
+- Without `DATABASE_URL` (or if the database is unreachable), the old API is the only copy, so its answer is what the visitor sees.
+- To stop forwarding, set `WAITLIST_FORWARD_URL=off` on the site service. To send to a different address, set it to that URL.
 
 ## Wording rules
 
@@ -74,7 +108,7 @@ from whoever writes your legal pages.
 ## Founding 1,000 counter
 
 The "X of 1,000 spots claimed" progress bar is **hidden by default**. To show it, set `spotsClaimed` in `public/js/config.js` to the
-real number of signups. You could also have the backend expose a count endpoint and set it from there.
+real number of signups (`SELECT count(*) FROM waitlist`).
 
 ## Analytics
 

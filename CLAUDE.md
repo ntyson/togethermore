@@ -15,7 +15,7 @@ Current goal: sign up the **first 1,000 families** (the "Founding 1,000" waitlis
 
 | Folder | What it is | Stack | Railway service |
 | --- | --- | --- | --- |
-| `/` (repo root, files in `public/`) | **Marketing + waitlist site**: the sales pitch for the Founding 1,000 | Static HTML/CSS/JS served by `serve`. No build step | Root Directory `/` |
+| `/` (repo root, files in `public/`) | **Marketing + waitlist site**: the sales pitch for the Founding 1,000 | Static HTML/CSS/JS, served by `start.mjs` (Node), which also saves signups to Postgres. No build step | Root Directory `/` |
 | `app/` | **Clone demo**: record a video, then have a live video call with the AI version | Node 20+, Express 5, ES modules; browser bundle built with esbuild | Root Directory `/app` |
 
 Both deploy from the **`main`** branch of GitHub `ntyson/togethermore`, as two services in the Railway project
@@ -34,7 +34,9 @@ integration. There is no Railway CLI or token in our dev sessions, so deploys on
 
 ```
 /                         marketing site (see README.md)
-├── package.json          "start": serve public on $PORT
+├── package.json          dependencies (serve-handler, pg)
+├── start.mjs             site server: serves public/ on $PORT, POST /api/waitlist
+├── waitlist.mjs          checks signups, saves them to the Postgres `waitlist` table, forwards to the old waitlist API
 ├── railway.json          start command + health check "/"
 ├── public/
 │   ├── index.html        landing page: hero, how it works, never a replacement, what it brings, Founding 1,000, FAQ, CTA
@@ -42,7 +44,7 @@ integration. There is no Railway CLI or token in our dev sessions, so deploys on
 │   ├── css/styles.css
 │   ├── js/config.js      ← editable settings: waitlist endpoint, founding counter (spotsClaimed), share text
 │   ├── js/main.js        nav, reveals, founding counter, modal helper, share links, analytics events (with CTA source)
-│   ├── js/waitlist.js    two-step waitlist form (who it's for, then you); "help" answer → API `dementia` field
+│   ├── js/waitlist.js    two-step waitlist form (who it's for, then you) → POST /api/waitlist, with CTA source + utm tags
 │   └── images/, videos/, serve.json (/ → index.html, no directory listings, headers)
 └── app/                  clone demo (see app/README.md for full detail)
     ├── server.js         Express: API, video upload, face sessions, streaming turns (NDJSON)
@@ -102,7 +104,7 @@ integration. There is no Railway CLI or token in our dev sessions, so deploys on
 | Service | Variables |
 | --- | --- |
 | Demo (`/app`) | `ANTHROPIC_API_KEY`, `ELEVENLABS_API_KEY`, `ANAM_API_KEY`, `TAVUS_API_KEY`, `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `ADMIN_EMAILS`, `DATA_DIR=/data` (optional: `MAX_AI_VERSIONS_PER_USER`, `DEMO_PASSWORD` (used only without Clerk), `SIMLI_API_KEY`, `PUBLIC_URL`, `CLAUDE_MODEL`, `ANAM_AVATAR_MODEL`, `ANTHROPIC_ADMIN_KEY` (an Admin API key, only so /admin → Spending can show the real Anthropic bill)) |
-| Site (`/`) | none needed |
+| Site (`/`) | `DATABASE_URL` (reference to the Railway Postgres: `${{Postgres.DATABASE_URL}}`) (optional: `WAITLIST_FORWARD_URL`, `off` to stop forwarding to the old waitlist API) |
 
 The demo service needs a **volume mounted at `/data`** so AI versions survive redeploys. Both services are started directly with `node`
 (site: `start.mjs`, demo: `server.js`), not `npm start`, and exit with code 0 on `SIGTERM`. Railway sends that
@@ -117,7 +119,8 @@ when it stops the old container on each deploy. Through npm, that showed up as a
 | Anam | Quick face (audio passthrough) | https://anam.ai/docs (index: `/docs/llms.txt`) |
 | Tavus | HD face (echo mode) | https://docs.tavus.io (index: `/llms.txt`, API: `/openapi.yaml`) |
 | Simli | Legacy face | https://docs.simli.com |
-| Waitlist API | Site sign-ups | `POST https://api.iankoncevich.com/api/waitlist/submit-lead.php` (see README.md) |
+| Postgres (Railway) | Site sign-ups: the `waitlist` table | See README.md → Waitlist database |
+| Old waitlist API | Every sign-up is also forwarded to it, server-side | `POST https://api.iankoncevich.com/api/waitlist/submit-lead.php` (see README.md) |
 
 ## Working rules
 
@@ -139,14 +142,16 @@ when it stops the old container on each deploy. Through npm, that showed up as a
 - **Public wording (marketing site and anything families see): never mention dementia, memory loss or any health condition,
   and make no medical or health claims** (no tracking, cognitive trends, care teams or "slows decline"). This is so TogetherMore
   isn't treated as a medical device. Position it as **companionship that never replaces family**, and keep the page simple.
-  The waitlist API still needs a `dementia` field, so the form asks "How much help do they need day to day?" and maps the
-  answer (see README.md).
+  The form asks "How much help do they need day to day?" (stored as `help`). Only the server-side forward to the old waitlist
+  API turns that into its required `dementia` field (see README.md); keep that word out of the browser code.
 - Product decisions on record: if the loved one sincerely asks, the AI version says it's an AI. It gives no medical advice.
   It never corrects or quizzes the loved one. All of this is in `app/lib/persona.js`.
 
 ## Status / open items (update this as things change)
 
 - The marketing site is live on Railway from `main`.
+- **Signups are saved to Postgres once the site service has `DATABASE_URL`.** That needs a PostgreSQL database added in the
+  Railway project (README.md → Waitlist database). Until then, signups only go to the old waitlist API, as before.
 - `public/terms.html` and `public/privacy.html` still mention dementia. Waiting on new legal text from the user.
 - The old demo video (`hero-demo.mp4`) was removed from the site: its burned-in captions made medical claims. It's in git history.
 - The demo is live on Railway. Voice and Claude are confirmed working there.

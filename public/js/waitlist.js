@@ -2,10 +2,9 @@
  * Waitlist form, in two steps:
  *   1. Who it's for (careName, careAge, and "How much help do they need day to day?").
  *   2. You (name, email), personalised with their name.
- * It sends one request at the end, with the JSON payload the waitlist API expects:
- *   { name, email, careName, careAge, dementia, website (honeypot), openedAt }
- * The API still requires a `dementia` value of early|middle|severe. The site never shows that word: the "help"
- * answer is sent in that field (A little → early, Some → middle, A lot → severe). See HELP_TO_API below.
+ * It sends one request at the end to this site's own POST /api/waitlist (waitlist.mjs saves it to the database):
+ *   { name, email, careName, careAge, help (a-little|some|a-lot), website (honeypot), openedAt, source, attribution }
+ * `source` is the button that opened the form; `attribution` holds the visit's utm_* tags, referrer and landing page.
  * Expects { success: true } on success, or { success: false, error?, fields?: { [name]: message } }.
  */
 (function () {
@@ -34,16 +33,14 @@
   var STORAGE_KEY = "togethermore_waitlist_submitted"; // same key as the current site
   var EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
   var STEP_FIELDS = { 1: ["careName", "careAge", "help"], 2: ["name", "email"] };
-  // Form answer → the value the API's `dementia` field accepts.
-  var HELP_TO_API = { "a-little": "early", "some": "middle", "a-lot": "severe" };
+  var HELP_OPTIONS = ["a-little", "some", "a-lot"];
+  var attribution = readAttribution();
   var openedAt = 0;
   var inFlight = false;
   var source = "direct";
   var currentStep = 1;
   var track = window.tmTrack || function () {};
   var ctaSource = window.tmCtaSource || function () { return "direct"; };
-
-  var heroVideo = document.querySelector(".phone__video");
 
   var modal = window.tmMakeModal(modalEl, {
     focus: "input[name='careName']",
@@ -52,13 +49,7 @@
       showPriorNotice();
       openedAt = Date.now();
       source = ctaSource(trigger);
-      if (heroVideo) heroVideo.pause();
       track("waitlist_open", { source: source });
-    },
-    onClose: function () {
-      if (heroVideo && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        var p = heroVideo.play(); if (p && p.catch) p.catch(function () {});
-      }
     },
   });
 
@@ -69,6 +60,22 @@
     b.addEventListener("click", function () { modal.close(); });
   });
   if (location.hash === "#waitlist") modal.open();
+
+  /* ---------- Where the visit came from (first page of this visit; kept for the tab's lifetime) ---------- */
+  function readAttribution() {
+    var KEY = "togethermore_attribution";
+    try { var saved = JSON.parse(sessionStorage.getItem(KEY) || "null"); if (saved) return saved; } catch (e) {}
+    var a = {};
+    var params = new URLSearchParams(location.search);
+    ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content"].forEach(function (k) {
+      var v = params.get(k);
+      if (v) a[k] = v.slice(0, 200);
+    });
+    if (document.referrer && document.referrer.indexOf(location.origin) !== 0) a.referrer = document.referrer.slice(0, 500);
+    a.landingPage = (location.pathname + location.search).slice(0, 500);
+    try { sessionStorage.setItem(KEY, JSON.stringify(a)); } catch (e) {}
+    return a;
+  }
 
   /* ---------- Prior submission notice ---------- */
   function readPrior() {
@@ -139,9 +146,7 @@
     keys.forEach(function (k) { if (obj[k]) out[k] = obj[k]; });
     return out;
   }
-  // Server errors for the API's `dementia` field belong to the "help" question.
-  function formField(field) { return field === "dementia" ? "help" : field; }
-  function stepOf(field) { return STEP_FIELDS[1].indexOf(formField(field)) !== -1 ? 1 : 2; }
+  function stepOf(field) { return STEP_FIELDS[1].indexOf(field) !== -1 ? 1 : 2; }
 
   /* ---------- Errors ---------- */
   function fieldEl(name) {
@@ -210,7 +215,7 @@
       var age = Number(d.careAge);
       if (!Number.isInteger(age) || age < 0 || age > 120) errors.careAge = "Enter 0–120.";
     }
-    if (!HELP_TO_API[d.help]) errors.help = "Please choose one.";
+    if (HELP_OPTIONS.indexOf(d.help) === -1) errors.help = "Please choose one.";
     return errors;
   }
 
@@ -221,8 +226,8 @@
     var first = names.filter(function (n) { return stepOf(n) === 1; })[0] || names[0];
     var target = stepOf(first);
     if (target !== currentStep) showStep(target, { focus: false });
-    names.forEach(function (n) { showError(formField(n), String(errors[n])); });
-    focusField(formField(first));
+    names.forEach(function (n) { showError(n, String(errors[n])); });
+    focusField(first);
     return true;
   }
 
@@ -232,9 +237,11 @@
       email: d.email,
       careName: d.careName,
       careAge: d.careAge,
-      dementia: HELP_TO_API[d.help],
+      help: d.help,
       website: d.website,
       openedAt: d.openedAt,
+      source: source,
+      attribution: attribution,
     };
   }
 

@@ -2,9 +2,9 @@
  * TogetherMore landing page settings. Edit these without touching the rest of the code.
  */
 window.TM_CONFIG = {
-  // The live waitlist API (same one togethermore.ai uses today). Overrides the
-  // data-waitlist-endpoint attribute on the form when set.
-  waitlistEndpoint: "https://api.iankoncevich.com/api/waitlist/submit-lead.php",
+  // Where the form sends signups: this site's own server (start.mjs → waitlist.mjs), which saves them
+  // to the database. Overrides the data-waitlist-endpoint attribute on the form when set.
+  waitlistEndpoint: "/api/waitlist",
 
   // Founding-families counter. Leave `spotsClaimed` as null to hide the counter.
   // Only show a real number (e.g. the count of rows in the waitlist table).
