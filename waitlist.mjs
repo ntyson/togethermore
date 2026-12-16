@@ -87,6 +87,28 @@ export async function closeWaitlist() {
   await pool?.end().catch(() => {});
 }
 
+// GET /api/waitlist/count: the number of signups, for the "Join N families" line and the founding counter.
+// Cached for a minute so page views don't each hit the database.
+let countCache = { at: 0, value: null, pending: null };
+export async function handleWaitlistCount(req, res) {
+  if (req.method !== "GET" && req.method !== "HEAD") {
+    res.setHeader("Allow", "GET");
+    return send(res, 405, { count: null });
+  }
+  // No number to show is a normal state (no database yet), not an error: answer 200 with count null.
+  if (!pool) return send(res, 200, { count: null });
+  if (Date.now() - countCache.at > 60_000) {
+    countCache.pending ??= ensureSchema()
+      .then(() => pool.query("SELECT count(*)::int AS n FROM waitlist"))
+      .then(({ rows }) => { countCache.at = Date.now(); countCache.value = rows[0].n; })
+      .catch((err) => console.error("waitlist: couldn't count signups:", err.message))
+      .finally(() => { countCache.pending = null; });
+    await countCache.pending;
+  }
+  if (countCache.value === null) return send(res, 200, { count: null });
+  return send(res, 200, { count: countCache.value }, { "Cache-Control": "public, max-age=60" });
+}
+
 /** Handles POST /api/waitlist. */
 export async function handleWaitlist(req, res) {
   if (req.method !== "POST") {
@@ -122,6 +144,7 @@ export async function handleWaitlist(req, res) {
       ]);
       const { id, created } = rows[0];
       console.log(`waitlist: ${created ? "new signup" : "repeat signup"} #${id}`);
+      if (created && countCache.value !== null) countCache.value += 1;
       send(res, 200, { success: true });
       if (FORWARD_URL) {
         forward(signup).then(
@@ -268,8 +291,8 @@ setInterval(() => {
   for (const [ip, times] of hits) if (times.every((t) => now - t >= RATE_WINDOW_MS)) hits.delete(ip);
 }, RATE_WINDOW_MS).unref();
 
-function send(res, status, body) {
+function send(res, status, body, headers = {}) {
   if (res.headersSent) return;
-  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...headers });
   res.end(JSON.stringify(body));
 }

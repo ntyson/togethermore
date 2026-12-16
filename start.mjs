@@ -1,18 +1,19 @@
 // Marketing site server. Serves public/ with the settings in public/serve.json (same as the `serve`
-// CLI), takes waitlist signups at POST /api/waitlist (see waitlist.mjs), and exits cleanly on SIGTERM
-// so Railway doesn't mark the old deployment "crashed" on redeploy.
+// CLI), takes waitlist signups at POST /api/waitlist and serves their count at GET /api/waitlist/count
+// (see waitlist.mjs), and exits cleanly on SIGTERM so Railway doesn't mark the old deployment "crashed".
 import http from "node:http";
 import fs from "node:fs";
 import handler from "serve-handler";
-import { startWaitlist, handleWaitlist, closeWaitlist } from "./waitlist.mjs";
+import { startWaitlist, handleWaitlist, handleWaitlistCount, closeWaitlist } from "./waitlist.mjs";
 
 const config = { ...JSON.parse(fs.readFileSync(new URL("./public/serve.json", import.meta.url))), public: "public" };
 const port = Number(process.env.PORT) || 3000;
 
 const server = http.createServer((req, res) => {
   const path = (req.url || "/").split("?")[0];
-  if (path === "/api/waitlist") {
-    return handleWaitlist(req, res).catch((err) => {
+  if (path === "/api/waitlist" || path === "/api/waitlist/count") {
+    const handle = path === "/api/waitlist" ? handleWaitlist : handleWaitlistCount;
+    return handle(req, res).catch((err) => {
       console.error("waitlist: unexpected error:", err.message);
       if (!res.headersSent) {
         res.writeHead(500, { "Content-Type": "application/json; charset=utf-8" });

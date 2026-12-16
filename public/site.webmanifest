@@ -1,7 +1,7 @@
 {
   "name": "TogetherMore",
   "short_name": "TogetherMore",
-  "description": "A friendly AI companion made with your face, your voice and your family's stories.",
+  "description": "Be there for them, even when you can't. A companion with your face, your voice and your family's stories.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

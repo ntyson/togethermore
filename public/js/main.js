@@ -75,16 +75,36 @@
     loops.forEach(function (v) { if (reduceMotion) v.removeAttribute("autoplay"); vio.observe(v); });
   }
 
-  /* ---------- Founding counter (only if a real number is configured) ---------- */
+  /* ---------- Social proof: the real number of signups ---------- */
+  // "Join N families" under the hero button, and the founding counter. Both use the live count from the
+  // database (plus cfg.countBaseline) and stay hidden until it reaches cfg.showCountFrom. Never a made-up number.
   var counter = document.querySelector("[data-counter]");
-  if (counter && typeof cfg.spotsClaimed === "number" && cfg.spotsClaimed >= 0) {
+  var proof = document.querySelector("[data-proof]");
+  function showCounter(n) {
+    if (!counter) return;
     var total = cfg.foundingSpots || 1000;
-    var claimed = Math.min(cfg.spotsClaimed, total);
+    var claimed = Math.min(n, total);
     counter.hidden = false;
     counter.querySelector("[data-counter-claimed]").textContent = claimed.toLocaleString();
     counter.querySelector("[data-counter-left]").textContent = (total - claimed).toLocaleString() + " left";
     var bar = counter.querySelector("[data-counter-bar]");
     requestAnimationFrame(function () { setTimeout(function () { bar.style.width = (claimed / total) * 100 + "%"; }, 200); });
+  }
+  if (typeof cfg.spotsClaimed === "number" && cfg.spotsClaimed >= 0) showCounter(cfg.spotsClaimed);
+  if ((proof || cfg.spotsClaimed === "auto") && window.fetch) {
+    fetch("/api/waitlist/count")
+      .then(function (r) { return r.json().catch(function () { return null; }).then(function (d) { return r.ok ? d : null; }); })
+      .then(function (d) {
+        if (!d || typeof d.count !== "number") return;
+        var n = d.count + (Number(cfg.countBaseline) || 0);
+        if (n < (Number(cfg.showCountFrom) || 0)) return;
+        if (proof) {
+          proof.querySelector("[data-proof-count]").textContent = n.toLocaleString();
+          proof.hidden = false;
+        }
+        if (cfg.spotsClaimed === "auto") showCounter(n);
+      })
+      .catch(function () {});
   }
 
   /* ---------- Modal helper (used by the waitlist form) ---------- */

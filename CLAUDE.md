@@ -35,11 +35,12 @@ integration. There is no Railway CLI or token in our dev sessions, so deploys on
 ```
 /                         marketing site (see README.md)
 ├── package.json          dependencies (serve-handler, pg)
-├── start.mjs             site server: serves public/ on $PORT, POST /api/waitlist
+├── start.mjs             site server: serves public/ on $PORT, POST /api/waitlist, GET /api/waitlist/count
 ├── waitlist.mjs          checks signups, saves them to the Postgres `waitlist` table, forwards to the old waitlist API
 ├── railway.json          start command + health check "/"
 ├── public/
-│   ├── index.html        landing page: hero, how it works, never a replacement, what it brings, Founding 1,000, FAQ, CTA
+│   ├── index.html        landing page: hero (tagline + live signup count), the problem (sourced figures), the answer,
+│   │                     how it works, trust, Founding 1,000, FAQ, CTA
 │   ├── terms.html, privacy.html   legal text (copied word for word from the original site; don't rewrite)
 │   ├── css/styles.css
 │   ├── js/config.js      ← editable settings: waitlist endpoint, founding counter (spotsClaimed), share text
@@ -150,6 +151,10 @@ when it stops the old container on each deploy. Through npm, that showed up as a
 - **Public wording (marketing site and anything families see): never mention dementia, memory loss or any health condition,
   and make no medical or health claims** (no tracking, cognitive trends, care teams or "slows decline"). This is so TogetherMore
   isn't treated as a medical device. Position it as **companionship that never replaces family**, and keep the page simple.
+  The core message (user, Dec 2026): it **comforts and engages your loved one so their mind stays active**, and keeps you
+  **connected in real time**. Say it in that everyday, general-wellness language. Don't publish "therapeutic", "treatment",
+  "monitoring" or anything tied to a condition until the user has legal sign-off (they described it as a therapeutic tool).
+  Social proof must be real: the live signup count, sourced statistics, real quotes. Never invent testimonials or numbers.
   The form asks "How much help do they need day to day?" (stored as `help`). Only the server-side forward to the old waitlist
   API turns that into its required `dementia` field (see README.md); keep that word out of the browser code.
 - Product decisions on record: if the loved one sincerely asks, the AI version says it's an AI. It gives no medical advice.

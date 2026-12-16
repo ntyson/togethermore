@@ -34,7 +34,7 @@ From then on, every push to that branch redeploys.
 
 | Path | What it is |
 | --- | --- |
-| `public/index.html` | The landing page: hero, how it works, "never a replacement for family", what it brings, Founding 1,000, FAQ (with FAQPage structured data), final call to action |
+| `public/index.html` | The landing page: hero ("Be there for them / Even when you can't" + live signup count), the problem (with sourced figures), the answer (comfort, a more active mind, real-time connection), how it works, trust, Founding 1,000, FAQ (with FAQPage structured data), final call to action |
 | `public/terms.html`, `public/privacy.html` | Legal pages (text copied word for word from the current site) |
 | `public/css/styles.css` | All styles |
 | `public/js/config.js` | **Settings you can edit**: where the form posts, founding counter, share text and email subject |
@@ -42,7 +42,7 @@ From then on, every push to that branch redeploys.
 | `public/js/waitlist.js` | Two-step waitlist form: who it's for, then you (validation + submit) |
 | `public/images/`, `public/videos/` | Brand assets (videos re-encoded to MP4 for faster loading) |
 | `public/serve.json` | Serves `index.html` at `/`, turns off directory listings, caching and security headers |
-| `start.mjs` | The server: static files from `public/`, plus `POST /api/waitlist` |
+| `start.mjs` | The server: static files from `public/`, plus `POST /api/waitlist` and `GET /api/waitlist/count` |
 | `waitlist.mjs` | Checks each signup and saves it to Postgres; also passes it on to the old waitlist API |
 | `package.json`, `railway.json` | Dependencies and Railway deploy config |
 
@@ -99,16 +99,29 @@ sends it in that API's format: `help` goes in its required `dementia` field (*A 
 
 - **Never mention dementia, memory loss or any health condition, and make no medical or health claims** (no "tracking",
   "cognitive", "care team", "slows decline"). TogetherMore is sold as companionship so it isn't treated as a medical device.
+- The core message: it **comforts and engages the person you love so their mind stays active**, and keeps you **connected in
+  real time**. Everyday wellness language only: no "therapeutic", "treatment" or "monitoring" without legal sign-off.
+- **Social proof must be real.** The signup count comes from the database, statistics carry their source, and quotes must be
+  from real families who agreed to be quoted.
 - **Never position it as a replacement for family.** It's extra company between calls and visits.
 - Keep it simple: one idea per section, short sentences.
 
 `public/terms.html` and `public/privacy.html` still mention dementia. They're legal text, so they change only when new text comes
 from whoever writes your legal pages.
 
-## Founding 1,000 counter
+## Social proof: the live signup count
 
-The "X of 1,000 spots claimed" progress bar is **hidden by default**. To show it, set `spotsClaimed` in `public/js/config.js` to the
-real number of signups (`SELECT count(*) FROM waitlist`).
+"Join N families already on the waitlist" (under the hero button) and the "N of 1,000 spots claimed" founding counter both show
+the **real number of rows in the `waitlist` table**, from `GET /api/waitlist/count` (cached for a minute). Settings in
+`public/js/config.js`:
+
+| Setting | What it does |
+| --- | --- |
+| `showCountFrom` | Both stay hidden until the count reaches this (default 50), because a tiny number can put people off |
+| `countBaseline` | Real signups collected before the database existed (e.g. on the old waitlist), added to the live count |
+| `spotsClaimed` | `"auto"` uses the live count; a number shows that number; `null` hides the counter |
+
+Without a database, the endpoint answers `{ "count": null }` and both stay hidden.
 
 ## Analytics
 
