@@ -48,6 +48,7 @@ class Frame:
     rgb: np.ndarray  # (H, W, 3) uint8
     audio: np.ndarray  # (spf,) float32, the 40 ms that play with this frame
     speaking: bool
+    motion: np.ndarray | None = None  # (Dm,) raw motion that drove this frame (for logging, analysis, other renderers)
 
     def pcm16(self) -> bytes:
         return (np.clip(self.audio, -1, 1) * 32767).astype("<i2").tobytes()
@@ -127,6 +128,7 @@ class StreamingSession:
         self.inflight_end: int | None = None
         self.rollback_to: int | None = None
         self.frames: dict[int, np.ndarray] = {}
+        self.motions: dict[int, np.ndarray] = {}
         self.closed = False
         self.stats = {"chunks": 0, "rollbacks": 0, "underruns": 0, "gen_ms": 0.0}
         self._worker: threading.Thread | None = None
@@ -188,6 +190,7 @@ class StreamingSession:
         rb = self.rollback_to
         for f in [f for f in self.frames if f >= rb]:
             del self.frames[f]
+            self.motions.pop(f, None)
         if self.generated > rb:
             self.stats["rollbacks"] += 1
         self.generated = min(self.generated, rb)
@@ -222,6 +225,7 @@ class StreamingSession:
                 x = self.stream.generate(start, feat, pfeat)
             raw = self._postprocess(eng.normalizer.denormalize(x[0].float()))
             rgb = eng.render(self.identity, raw)
+        raw_np = raw.float().cpu().numpy()
         with self.cond:
             limit = start + n
             if self.rollback_to is not None and self.rollback_to < limit:
@@ -229,6 +233,7 @@ class StreamingSession:
             if self.generated == start:
                 for i in range(start, limit):
                     self.frames[i] = rgb[i - start]
+                    self.motions[i] = raw_np[i - start]
                 self.generated = limit
             self.inflight_end = None
             self._apply_rollback()
@@ -260,7 +265,7 @@ class StreamingSession:
         idx = self.played
         rgb = self.frames.pop(idx)
         s0, s1 = idx * self.spf, (idx + 1) * self.spf
-        f = Frame(idx, rgb, self.speech.read(s0, s1), self._is_speech(s0, s1))
+        f = Frame(idx, rgb, self.speech.read(s0, s1), self._is_speech(s0, s1), self.motions.pop(idx, None))
         self.played += 1
         keep = (self.played - self.acfg.left_frames - 2) * self.spf - self.acfg.win_length
         self.speech.trim(keep)

@@ -276,6 +276,27 @@ def make_clip(rng, ident: Identity, seconds: float, size: int):
     return dict(audio=audio, frames=np.stack(frames), mouth_open=mo, mouth_round=mr, pose=pose, eyelid=lid, mouth_box=mboxes, eye_box=eboxes)
 
 
+def _write_clip(root: Path, clip_id: str, identity_name: str, ident: Identity, c: dict, size: int) -> dict:
+    d = root / clip_id
+    (d / "frames").mkdir(parents=True, exist_ok=True)
+    for k, fr in enumerate(c["frames"]):
+        Image.fromarray(fr).save(d / "frames" / f"{k:06d}.jpg", quality=95)
+    write_wav(d / "audio.wav", c["audio"])
+    meta = {
+        "fps": FPS,
+        "num_frames": len(c["frames"]),
+        "identity": identity_name,
+        "source": "synthetic",
+        "size": size,
+        "pose": c["pose"].round(3).tolist(),
+        "mouth_box": [list(map(lambda x: round(x, 4), b)) for b in c["mouth_box"]],
+        "eye_box": [list(map(lambda x: round(x, 4), b)) for b in c["eye_box"]],
+        "synthetic": {"mouth_open": c["mouth_open"].round(4).tolist(), "identity": asdict(ident)},
+    }
+    (d / "meta.json").write_text(json.dumps(meta))
+    return {"clip": clip_id, "num_frames": meta["num_frames"], "identity": identity_name}
+
+
 def write_dataset(root: str | Path, identities: int = 40, clips_per_identity: int = 2, seconds: float = 10.0, size: int = 64, seed: int = 0) -> list[dict]:
     """Write clips in the standard preprocessed layout (frames/*.jpg, audio.wav, meta.json) plus index.json."""
     root = Path(root)
@@ -285,25 +306,26 @@ def write_dataset(root: str | Path, identities: int = 40, clips_per_identity: in
     for i in range(identities):
         ident = random_identity(rng)
         for j in range(clips_per_identity):
-            clip_id = f"synth{i:04d}_{j}"
-            d = root / clip_id
-            (d / "frames").mkdir(parents=True, exist_ok=True)
-            c = make_clip(rng, ident, seconds, size)
-            for k, fr in enumerate(c["frames"]):
-                Image.fromarray(fr).save(d / "frames" / f"{k:06d}.jpg", quality=95)
-            write_wav(d / "audio.wav", c["audio"])
-            meta = {
-                "fps": FPS,
-                "num_frames": len(c["frames"]),
-                "identity": f"synth{i:04d}",
-                "source": "synthetic",
-                "size": size,
-                "pose": c["pose"].round(3).tolist(),
-                "mouth_box": [list(map(lambda x: round(x, 4), b)) for b in c["mouth_box"]],
-                "eye_box": [list(map(lambda x: round(x, 4), b)) for b in c["eye_box"]],
-                "synthetic": {"mouth_open": c["mouth_open"].round(4).tolist(), "identity": asdict(ident)},
-            }
-            (d / "meta.json").write_text(json.dumps(meta))
-            index.append({"clip": clip_id, "num_frames": meta["num_frames"], "identity": meta["identity"]})
+            index.append(_write_clip(root, f"synth{i:04d}_{j}", f"synth{i:04d}", ident, make_clip(rng, ident, seconds, size), size))
+    (root / "index.json").write_text(json.dumps(index, indent=0))
+    return index
+
+
+def write_new_speech(src_root: str | Path, root: str | Path, identities: int = 6, seconds: float = 8.0, seed: int = 4242) -> list[dict]:
+    """New clips (new speech, new motion) for identities that already exist in ``src_root``: tests the audio -> motion
+    model on unheard audio while the renderer sees faces it was trained on."""
+    src_root, root = Path(src_root), Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    rng = np.random.default_rng(seed)
+    seen, index = set(), []
+    for meta_path in sorted(src_root.glob("*/meta.json")):
+        m = json.loads(meta_path.read_text())
+        if m["identity"] in seen or "synthetic" not in m:
+            continue
+        seen.add(m["identity"])
+        ident = Identity(**{k: tuple(v) if isinstance(v, list) else v for k, v in m["synthetic"]["identity"].items()})
+        index.append(_write_clip(root, f"{m['identity']}_new", m["identity"], ident, make_clip(rng, ident, seconds, m["size"]), m["size"]))
+        if len(index) >= identities:
+            break
     (root / "index.json").write_text(json.dumps(index, indent=0))
     return index

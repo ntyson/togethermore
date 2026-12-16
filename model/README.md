@@ -47,9 +47,9 @@ python -m venv .venv && . .venv/bin/activate
 pip install -e ".[serve,webrtc,dev]"      # add ".[data]" for the video preprocessing pipeline
 pytest                                    # about 45 tests; CPU is fine
 
-# toy end-to-end run on synthetic data (CPU, about 1.5 hours on 4 cores), then evaluate it
+# toy end-to-end run on synthetic data (CPU, about an hour on 4 cores), then evaluate it
 scripts/toy_train.sh runs/toy
-python scripts/toy_eval.py runs/toy       # writes runs/toy/eval/{results.json,strip.png,*.mp4}
+python scripts/toy_eval.py runs/toy       # writes runs/toy/eval/{results.json,strip_*.png,*.mp4}
 
 # serve a model (demo page at http://localhost:8000/)
 TMAVATAR_RENDERER=runs/toy/renderer/renderer.pt TMAVATAR_ANIMATOR=runs/toy/animator/animator.pt tmavatar-serve
@@ -79,7 +79,35 @@ docs/               ARCHITECTURE, TRAINING, INTEGRATION
 
 ## Toy run results
 
-<!-- TOY_RESULTS -->
+`scripts/toy_train.sh` trains every stage on 96 synthetic clips (48 cartoon identities, 64 px, the `tiny` config:
+1.6M-parameter renderer, 1.4M-parameter animator) in under an hour on 4 CPU cores. `scripts/toy_eval.py` then
+drives faces with **speech the models never heard**, through the same streaming session the server uses, on two sets:
+6 faces never seen in training, and 6 training faces with newly synthesised speech. Synthetic data gives exact ground
+truth for how open the mouth should be at every frame.
+
+| Measure (mean over 6 clips) | Unseen faces | Seen faces |
+|---|---|---|
+| **Animator lip sync**: mouth opening read from the generated motion vs ground truth (correlation) | **0.77** | **0.73** |
+| the same readout on motion measured from the real video (reference) | 0.73 | 0.68 |
+| the same generated motion against another clip's audio (no-sync baseline) | 0.21 | 0.10 |
+| Audio/motion offset found by the lip-sync expert on generated motion | 0 frames on 12 of 12 clips | |
+| Lip-sync expert confidence: generated motion (real-video motion) | 0.37 (0.42) | 0.38 (0.38) |
+| Renderer self-reconstruction PSNR / SSIM | 22.3 dB / 0.66 | 24.2 dB / 0.71 |
+| Mouth opening visible in pixels when rendering the *real* motion (correlation) | 0.03 | 0.10 |
+| Real-time factor (compute time / audio time, `tiny`, CPU) | 0.44 | 0.44 |
+
+What it shows:
+
+* **Stage B works.** On unheard audio, the animator's motion opens and closes the mouth at the right moments (lag 0
+  on every clip), as accurately as motion measured from the real video, and far above the mismatched-audio baseline.
+  Streaming, chunking and the KV cache do not cost sync.
+* **The toy renderer is the weak link**, as expected at this scale: it gets the layout, head pose and eyes, but does
+  not yet draw the mouth opening even when driven by real motion, and it is blurry on faces it never saw. One-shot
+  renderers need thousands of identities and long GPU training; this result is no evidence about production quality
+  either way. It is the first thing the real training run fixes (docs/TRAINING.md).
+
+The mouth readout is a ridge-regression probe fitted on the training clips' extracted motion; the evaluation also
+writes side-by-side MP4s (real | reconstruction | generated) and image strips to `runs/toy/eval/`.
 
 ## Next steps
 

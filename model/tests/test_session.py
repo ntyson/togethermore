@@ -1,4 +1,5 @@
 import numpy as np
+import torch
 import pytest
 
 SPF = 640
@@ -86,8 +87,13 @@ def test_worker_thread_mode(engine, identity):
 
 
 def test_render_offline(engine, identity):
-    frames, audio = engine.render_offline(identity, _speech(0.6), watermark=False)
+    inp = _speech(0.6)
+    frames, audio = engine.render_offline(identity, inp, watermark=False)
     assert frames.shape[0] * SPF == len(audio) and frames.shape[0] >= 15
+    assert np.allclose(audio[: len(inp)], inp, atol=1e-6)  # frame k carries input samples [k * SPF, (k + 1) * SPF)
+    f2, _, motion = engine.render_offline(identity, inp, watermark=False, return_motion=True)
+    assert motion.shape == (len(f2), engine.spec.dim) and np.isfinite(motion).all()
+    assert np.abs(engine.render(identity, torch.from_numpy(motion[:2])).astype(int) - f2[:2].astype(int)).max() <= 1
 
 
 def test_identity_save_load_roundtrip(engine, identity, tmp_path):

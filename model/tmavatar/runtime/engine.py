@@ -90,15 +90,24 @@ class AvatarEngine:
 
         return StreamingSession(self, identity, SessionOptions(**options))
 
-    def render_offline(self, identity: Identity, audio: np.ndarray, tail_frames: int = 10, **options) -> tuple[np.ndarray, np.ndarray]:
-        """Whole utterance -> (frames (T, H, W, 3) uint8, audio (T * spf,) float32), through the same streaming path."""
+    def render_offline(self, identity: Identity, audio: np.ndarray, tail_frames: int = 10, return_motion: bool = False, **options):
+        """Whole utterance -> (frames (T, H, W, 3) uint8, audio (T * spf,) float32[, motion (T, Dm)]), through the same
+        streaming path.
+
+        Frame k shows audio[k * spf : (k + 1) * spf]. (A live session starts speech a few safety frames after the
+        playhead; those leading idle frames are dropped here so the output lines up with the input.)"""
         sess = self.new_session(identity, **options)
+        lead = sess.opts.safety_frames
         sess.push_audio(audio.astype(np.float32))
-        n = -(-len(audio) // self.cfg.audio.samples_per_frame) + sess.opts.safety_frames + tail_frames
-        frames, pcm = [], []
-        for _ in range(n):
+        n = lead + -(-len(audio) // self.cfg.audio.samples_per_frame) + tail_frames
+        frames, pcm, motion = [], [], []
+        for i in range(n):
             f = sess.read_frame_sync()
-            frames.append(f.rgb)
-            pcm.append(f.audio)
+            if i >= lead:
+                frames.append(f.rgb)
+                pcm.append(f.audio)
+                motion.append(f.motion)
         sess.close()
+        if return_motion:
+            return np.stack(frames), np.concatenate(pcm), np.stack(motion)
         return np.stack(frames), np.concatenate(pcm)

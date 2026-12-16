@@ -1,5 +1,9 @@
 #!/usr/bin/env python
-"""Evaluate the toy run on held-out identities (never seen in training), driven by their own audio.
+"""Evaluate the toy run on audio the model never heard, on two sets of faces:
+
+* ``unseen``: identities never seen in training (one-shot generalisation of the renderer: needs data scale, so expect
+  the toy renderer to do poorly here),
+* ``seen``: training identities with newly synthesised speech and motion (isolates the audio -> motion model).
 
     python scripts/toy_eval.py runs/toy            # after scripts/toy_train.sh runs/toy
 
@@ -34,7 +38,7 @@ from tmavatar import checkpoint as ckpt
 from tmavatar.audio.features import LogMel
 from tmavatar.config import ModelConfig
 from tmavatar.data.datasets import _meta, clip_dir, load_frame, load_index, read_wav
-from tmavatar.data.synthetic import INNER_MOUTH
+from tmavatar.data.synthetic import INNER_MOUTH, write_new_speech
 from tmavatar.eval import lagged_corr, motion_stats, psnr, ssim, sync_metrics
 from tmavatar.runtime.engine import AvatarEngine
 
@@ -75,6 +79,31 @@ def mouth_readout(frames: np.ndarray, box, skin: np.ndarray) -> np.ndarray:
     return np.clip(coef[:, 0], 0, 1).reshape(len(frames), -1).mean(1)
 
 
+class MouthProbe:
+    """Linear (ridge) readout of mouth opening from motion, fitted on the training clips' extracted motion. It measures
+    lip sync in motion space, before the renderer: does the animator's motion for new audio open and close the mouth
+    at the right times?"""
+
+    def __init__(self, train_root: Path, spec, lam: float = 1e-2):
+        xs, ys = [], []
+        for it in load_index(train_root):
+            m = np.load(clip_dir(it) / "motion.npy")
+            y = np.asarray(_meta(str(clip_dir(it)))["synthetic"]["mouth_open"], dtype=np.float64)
+            n = min(len(m), len(y))
+            xs.append(m[:n, spec.expression_dims])
+            ys.append(y[:n])
+        x, y = np.concatenate(xs).astype(np.float64), np.concatenate(ys)
+        self.dims = spec.expression_dims
+        self.mu, self.sd = x.mean(0), x.std(0) + 1e-6
+        z = (x - self.mu) / self.sd
+        self.w = np.linalg.solve(z.T @ z + lam * len(z) * np.eye(z.shape[1]), z.T @ (y - y.mean()))
+        self.b = y.mean()
+        self.train_corr = float(np.corrcoef(z @ self.w + self.b, y)[0, 1])
+
+    def __call__(self, motion_raw: np.ndarray) -> np.ndarray:
+        return ((np.asarray(motion_raw)[:, self.dims] - self.mu) / self.sd) @ self.w + self.b
+
+
 def to_tensor(frames_u8: np.ndarray) -> torch.Tensor:
     return torch.from_numpy(frames_u8).permute(0, 3, 1, 2).float() / 255.0
 
@@ -99,28 +128,7 @@ def write_video(path: Path, panels: list[np.ndarray], audio: np.ndarray, scale: 
     return True
 
 
-def main(argv=None):
-    ap = argparse.ArgumentParser()
-    ap.add_argument("run", nargs="?", default="runs/toy")
-    ap.add_argument("--test", default=None, help="held-out clips (default <run>/test)")
-    ap.add_argument("--max-clips", type=int, default=6)
-    ap.add_argument("--steps", type=int, default=None, help="sampling steps (default: config)")
-    args = ap.parse_args(argv)
-    run = Path(args.run)
-    out = run / "eval"
-    out.mkdir(parents=True, exist_ok=True)
-    torch.manual_seed(0)
-
-    engine = AvatarEngine(run / "renderer" / "renderer.pt", run / "animator" / "animator.pt", device="cpu", watermark_key=None)
-    sb = ckpt.load_raw(run / "sync" / "sync.pt")
-    scfg = ModelConfig.from_dict(sb["config"])
-    expert = ckpt.build_sync(scfg, sb["sync"]).eval()
-    snorm = ckpt.build_normalizer(scfg, sb["normalizer"])
-    spec = engine.spec
-    logmel = LogMel(engine.cfg.audio)
-    size = engine.cfg.renderer.output_size
-
-    items = load_index(args.test or run / "test")[: args.max_clips]
+def evaluate(engine, expert, snorm, spec, logmel, size, items, out, name, steps, probe):
     clips = []
     for it in items:
         frames = torch.stack([load_frame(it, i, size) for i in range(it["num_frames"])])
@@ -144,9 +152,9 @@ def main(argv=None):
 
         # Stage B: audio -> live session -> frames
         t0 = time.perf_counter()
-        gen, _ = engine.render_offline(ident, audio, tail_frames=0, watermark=False, steps=args.steps)
+        gen, _, gen_raw = engine.render_offline(ident, audio, tail_frames=0, watermark=False, steps=steps, return_motion=True)
         dt = time.perf_counter() - t0
-        gen = gen[:t]
+        gen, gen_raw = gen[:t], gen_raw[:t]
         gen_motion = extract(engine.renderer, spec, to_tensor(gen))
 
         real_u8 = (frames.permute(0, 2, 3, 1).numpy() * 255).round().astype(np.uint8)
@@ -167,25 +175,32 @@ def main(argv=None):
             "mouth_corr_generated": lagged_corr(c["gt_mouth"][:t], m_gen)[0],
             "mouth_lag_generated": lagged_corr(c["gt_mouth"][:t], m_gen)[1],
             "mouth_corr_generated_vs_other_audio": lagged_corr(other["gt_mouth"][:n_o], m_gen[:n_o])[0],
+            "probe_corr_real_motion": lagged_corr(c["gt_mouth"][:t], probe(real_motion))[0],
+            "probe_corr_generated_motion": lagged_corr(c["gt_mouth"][:t], probe(gen_raw))[0],
+            "probe_lag_generated_motion": lagged_corr(c["gt_mouth"][:t], probe(gen_raw))[1],
+            "probe_corr_generated_vs_other_audio": lagged_corr(other["gt_mouth"][:n_o], probe(gen_raw)[:n_o])[0],
             "sync_real": sync_metrics(expert, logmel, snorm, spec, audio, real_motion),
+            "sync_generated_motion": sync_metrics(expert, logmel, snorm, spec, audio, gen_raw),
             "sync_generated": sync_metrics(expert, logmel, snorm, spec, audio, gen_motion),
             "sync_generated_vs_other_audio": sync_metrics(expert, logmel, snorm, spec, other["audio"][: n_o * 640], gen_motion[:n_o]),
             "motion_real": motion_stats(real_motion, spec),
             "motion_generated": motion_stats(gen_motion, spec),
             "realtime_factor": dt / (len(audio) / 16000),
         }
-        for key in ("sync_real", "sync_generated", "sync_generated_vs_other_audio"):
+        for key in ("sync_real", "sync_generated_motion", "sync_generated", "sync_generated_vs_other_audio"):
             row[key].pop("curve")
         rows.append(row)
         print(
-            f"{it['clip']}: psnr {row['recon_psnr']:.1f} ssim {row['recon_ssim']:.3f} | mouth corr real {row['mouth_corr_real_video']:.2f} "
+            f"{it['clip']}: probe real {row['probe_corr_real_motion']:.2f} gen {row['probe_corr_generated_motion']:.2f} "
+            f"(lag {row['probe_lag_generated_motion']}) other {row['probe_corr_generated_vs_other_audio']:.2f} | "
+            f"psnr {row['recon_psnr']:.1f} ssim {row['recon_ssim']:.3f} | mouth corr real {row['mouth_corr_real_video']:.2f} "
             f"recon {row['mouth_corr_recon']:.2f} gen {row['mouth_corr_generated']:.2f} (lag {row['mouth_lag_generated']}) "
             f"other-audio {row['mouth_corr_generated_vs_other_audio']:.2f} | sync gen off {row['sync_generated']['offset']} "
             f"conf {row['sync_generated']['confidence']:.3f} (real {row['sync_real']['confidence']:.3f}, other "
             f"{row['sync_generated_vs_other_audio']['confidence']:.3f}) | rtf {row['realtime_factor']:.2f}",
             flush=True,
         )
-        write_video(out / f"{it['clip']}.mp4", [real_u8, recon, gen], audio)
+        write_video(out / f"{name}_{it['clip']}.mp4", [real_u8, recon, gen], audio)
         idx = np.linspace(10, t - 1, 10).astype(int)
         strip.append(np.concatenate([np.concatenate(list(a[idx]), axis=1) for a in (real_u8, recon, gen)], axis=0))
 
@@ -197,6 +212,11 @@ def main(argv=None):
         "clips": len(rows),
         "recon_psnr": mean("recon_psnr"),
         "recon_ssim": mean("recon_ssim"),
+        "probe_corr_real_motion": mean("probe_corr_real_motion"),
+        "probe_corr_generated_motion": mean("probe_corr_generated_motion"),
+        "probe_corr_generated_vs_other_audio": mean("probe_corr_generated_vs_other_audio"),
+        "sync_conf_generated_motion": mean("sync_generated_motion", "confidence"),
+        "sync_abs_offset_generated_motion": float(np.mean([abs(r["sync_generated_motion"]["offset"]) for r in rows])),
         "mouth_corr_real_video": mean("mouth_corr_real_video"),
         "mouth_corr_recon": mean("mouth_corr_recon"),
         "mouth_corr_generated": mean("mouth_corr_generated"),
@@ -207,10 +227,44 @@ def main(argv=None):
         "sync_abs_offset_generated": float(np.mean([abs(r["sync_generated"]["offset"]) for r in rows])),
         "realtime_factor": mean("realtime_factor"),
     }
-    (out / "results.json").write_text(json.dumps({"summary": summary, "clips": rows}, indent=1))
-    Image.fromarray(np.concatenate(strip, axis=0)).resize((strip[0].shape[1] * 2, strip[0].shape[0] * len(strip) * 2), Image.NEAREST).save(out / "strip.png")
-    print(json.dumps(summary, indent=1))
-    print(f"wrote {out}/results.json, {out}/strip.png and one MP4 per clip (real | reconstruction | generated)")
+    Image.fromarray(np.concatenate(strip, axis=0)).resize((strip[0].shape[1] * 2, strip[0].shape[0] * len(strip) * 2), Image.NEAREST).save(out / f"strip_{name}.png")
+    return {"summary": summary, "clips": rows}
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("run", nargs="?", default="runs/toy")
+    ap.add_argument("--test", default=None, help="held-out clips (default <run>/test)")
+    ap.add_argument("--max-clips", type=int, default=6)
+    ap.add_argument("--steps", type=int, default=None, help="sampling steps (default: config)")
+    args = ap.parse_args(argv)
+    run = Path(args.run)
+    out = run / "eval"
+    out.mkdir(parents=True, exist_ok=True)
+    torch.manual_seed(0)
+
+    engine = AvatarEngine(run / "renderer" / "renderer.pt", run / "animator" / "animator.pt", device="cpu", watermark_key=None)
+    sb = ckpt.load_raw(run / "sync" / "sync.pt")
+    scfg = ModelConfig.from_dict(sb["config"])
+    expert = ckpt.build_sync(scfg, sb["sync"]).eval()
+    snorm = ckpt.build_normalizer(scfg, sb["normalizer"])
+    spec = engine.spec
+    logmel = LogMel(engine.cfg.audio)
+    size = engine.cfg.renderer.output_size
+
+    if not (run / "test_seen" / "index.json").exists():
+        write_new_speech(run / "data", run / "test_seen", identities=args.max_clips, seconds=8.0, seed=4242)
+    sets = {"unseen": args.test or run / "test", "seen": run / "test_seen"}
+    probe = MouthProbe(run / "data", spec)
+    print(f"mouth probe: corr {probe.train_corr:.2f} on its training clips", flush=True)
+    results = {"mouth_probe_train_corr": probe.train_corr}
+    for name, root in sets.items():
+        print(f"== {name} faces, new audio ({root})", flush=True)
+        items = load_index(root)[: args.max_clips]
+        results[name] = evaluate(engine, expert, snorm, spec, logmel, size, items, out, name, args.steps, probe)
+    (out / "results.json").write_text(json.dumps(results, indent=1))
+    print(json.dumps({k: v["summary"] if isinstance(v, dict) else v for k, v in results.items()}, indent=1))
+    print(f"wrote {out}/results.json, {out}/strip_<set>.png and one MP4 per clip (real | reconstruction | generated)")
 
 
 if __name__ == "__main__":
