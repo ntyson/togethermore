@@ -15,6 +15,7 @@ import { getSetting, setSetting } from "./db.js";
 export const CLAUDE_PRICES = {
   "claude-fable-5-2": { in: 8, out: 40, cr: 0.2, cw: 10 },
   "claude-opus-5-5": { in: 4, out: 20, cr: 0.2, cw: 5 },
+  "claude-opus-5-5 (fast)": { in: 8, out: 40, cr: 0.4, cw: 10 }, // fast mode: 2x
   "claude-opus-5": { in: 5, out: 25, cr: 0.5, cw: 6.25 },
   "claude-opus-4-8": { in: 5, out: 25, cr: 0.5, cw: 6.25 },
   "claude-opus-4-7": { in: 5, out: 25, cr: 0.5, cw: 6.25 },
@@ -94,7 +95,9 @@ export class Usage {
         cw: part.cache_creation_input_tokens || 0,
       };
       const total = tokens.in + tokens.out + tokens.cr + tokens.cw;
-      this.record("claude", kind, total, ctx, { model: part.model || message.model, ...tokens });
+      const model = part.model || message.model;
+      const fast = (part.speed || u.speed) === "fast";
+      this.record("claude", kind, total, ctx, { model: fast ? `${model} (fast)` : model, ...tokens });
     }
   }
 
@@ -264,7 +267,7 @@ export function costOf(ev, rates) {
       return ev.n * rates.simli.perMinute;
   }
   if (ev.p === "claude") {
-    const price = CLAUDE_PRICES[ev.model] || CLAUDE_PRICES["claude-opus-5-5"];
+    const price = CLAUDE_PRICES[ev.model] || CLAUDE_PRICES[String(ev.model).replace(" (fast)", "")] || CLAUDE_PRICES["claude-opus-5-5"];
     return ((ev.in || 0) * price.in + (ev.out || 0) * price.out + (ev.cr || 0) * price.cr + (ev.cw || 0) * price.cw) / 1e6;
   }
   return 0;

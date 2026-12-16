@@ -5,7 +5,7 @@
   "description": "TogetherMore demo: capture a face and voice, then hold a live conversation with the AI version",
   "type": "module",
   "scripts": {
-    "build": "esbuild client/talk.js client/auth.js client/admin.js client/calllog.js --bundle --splitting --format=esm --target=es2022 --minify --outdir=public/build --chunk-names=chunks/[name]-[hash]",
+    "build": "node scripts/copy-vad.mjs && esbuild client/talk.js client/auth.js client/admin.js client/calllog.js --bundle --splitting --format=esm --target=es2022 --minify --outdir=public/build --chunk-names=chunks/[name]-[hash]",
     "prestart": "npm run build",
     "start": "node server.js",
     "dev": "npm run build && node --watch server.js"
@@ -20,9 +20,11 @@
     "@clerk/express": "^2.1.110",
     "@clerk/ui": "^1.47.6",
     "@daily-co/daily-js": "^0.95.0",
+    "@ricky0123/vad-web": "^0.0.31",
     "esbuild": "^0.28.2",
     "express": "^5.3.0",
     "multer": "^2.5.0",
+    "onnxruntime-web": "^1.31.1",
     "pg": "^8.23.1",
     "simli-client": "^3.2.0"
   }

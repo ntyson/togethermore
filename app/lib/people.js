@@ -22,6 +22,7 @@ export const TOPICS = {
     ["sayings", "How you talk and what you always say"],
     ["values", "What matters to you"],
     ["milestones", "Big moments"],
+    ["calls", "From calls"],
     ["other", "Other"],
   ],
   lovedOne: [
@@ -154,7 +155,8 @@ export function storyText(person, { max = 400 } = {}) {
     const lines = [];
     for (const [topic, list] of byTopic) {
       lines.push(`${labels[topic] || topic}:`);
-      for (const e of list) lines.push(`- ${e.text}${e.source === "call" ? " (they mentioned this on a call; may not be accurate)" : ""}`);
+      const fromCall = person.kind === "self" ? " (came up on a call; may not be accurate)" : " (they mentioned this on a call; may not be accurate)";
+      for (const e of list) lines.push(`- ${e.text}${e.source === "call" ? fromCall : ""}`);
     }
     parts.push((person.summary ? "Added since:\n" : "") + lines.join("\n"));
   }
@@ -167,3 +169,28 @@ export function coverage(person) {
   for (const e of person.story) counts[e.topic] = (counts[e.topic] || 0) + 1;
   return counts;
 }
+
+// Notes on past calls, kept on the family member's own profile (one per call, newest last), so every
+// AI version of them can pick up where the last call with that loved one left off.
+export function addCallNote(self, note) {
+  self.callNotes = [...(self.callNotes || []).filter((n) => n.callId !== note.callId), note].slice(-100);
+}
+export function callNotesFor(self, lovedOneId) {
+  return (self?.callNotes || []).filter((n) => !lovedOneId || n.lovedOneId === lovedOneId);
+}
+// The last few call notes as prompt lines: "- 2 days ago: ...".
+export function recentCallsText(self, lovedOneId, { max = 6, now = Date.now() } = {}) {
+  const day = (iso) => {
+    const d = Math.floor((startOfDay(now) - startOfDay(Date.parse(iso))) / 864e5);
+    return d <= 0 ? "Earlier today" : d === 1 ? "Yesterday" : d < 14 ? `${d} days ago` : d < 60 ? `${Math.round(d / 7)} weeks ago` : `${Math.round(d / 30)} months ago`;
+  };
+  return callNotesFor(self, lovedOneId)
+    .slice(-max)
+    .map((n) => `- ${day(n.at)}: ${n.text}`)
+    .join("\n");
+}
+const startOfDay = (t) => {
+  const d = new Date(t);
+  d.setUTCHours(0, 0, 0, 0);
+  return d.getTime();
+};

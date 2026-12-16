@@ -12,6 +12,9 @@ import { createClient as createAnamClient, AnamEvent } from "@anam-ai/js-sdk";
 import Daily from "@daily-co/daily-js";
 import { Mic, VoiceDetector } from "../public/shared/recorder.js";
 import { inspectVideoFile } from "../public/shared/video.js";
+// The neural voice detector (and its WebAssembly runtime) loads in the background as soon as the page opens.
+const voiceModule = import("./vad.js").then((m) => (m.preloadVoiceModel().catch(() => {}), m));
+voiceModule.catch(() => {});
 import { startAuth } from "./auth.js";
 
 const id = location.pathname.split("/").pop();
@@ -33,12 +36,13 @@ let vad = null;
 let face = null; // the active renderer
 let inCall = false;
 let history = [];
-let learnedUpTo = 0; // history already sent to be filed in the loved one's Life Story
 let lovedOne = null; // which loved one is on this call (an AI version can be for several)
 const wantedLovedOne = new URLSearchParams(location.search).get("for");
 let busy = false; // a turn is being processed or spoken
 let muted = false;
 let playbackEndsAt = 0;
+let pending = null; // the turn being answered: { turnId, wav, speaking, continued, userEl }
+let carry = null; // what they said before a pause, when they kept talking (sent with the rest)
 let current = null; // AbortController for the in-flight turn
 let levelTimer = null;
 let resumeTimer = null;
@@ -80,14 +84,15 @@ function trackLevels() {
     levelStats.max = Math.max(levelStats.max, rms);
     levelStats.sum += rms;
     levelStats.frames++;
-    if (vad && rms > vad.threshold) levelStats.loudMs += (f.length / mic.sampleRate) * 1000;
+    if (vad?.engine === "energy" && rms > vad.threshold) levelStats.loudMs += (f.length / mic.sampleRate) * 1000;
   });
   const timer = setInterval(() => {
     const st = levelStats;
     levelStats = { max: 0, sum: 0, frames: 0, loudMs: 0 };
     note("mic.levels", {
       max: +st.max.toFixed(4), avg: st.frames ? +(st.sum / st.frames).toFixed(4) : 0, loudMs: Math.round(st.loudMs),
-      threshold: vad?.threshold, listening: Boolean(vad?.enabled), busy, muted, audioContext: mic.ctx?.state,
+      threshold: vad?.engine === "energy" ? vad.threshold : undefined, listening: Boolean(vad?.enabled), busy, muted, audioContext: mic.ctx?.state,
+      ...(vad?.takeStats?.() || {}),
     });
   }, 5000);
   return () => (off(), clearInterval(timer));
@@ -278,21 +283,13 @@ function renderJoiningAs() {
   document.getElementById("joinAs")?.addEventListener("change", (e) => {
     lovedOne = clone.lovedOnes.find((p) => p.id === e.target.value) || lovedOne;
     history = []; // a different person: start a fresh conversation
-    learnedUpTo = 0;
     const url = new URL(location.href);
     url.searchParams.set("for", lovedOne.id);
     window.history.replaceState(null, "", url);
   });
 }
 
-// After a call, send the new part of the conversation so what the loved one shared is remembered.
-function sendForLearning() {
-  const fresh = history.slice(learnedUpTo);
-  if (!lovedOne || fresh.filter((m) => m.role === "user").length < 2) return;
-  learnedUpTo = history.length;
-  const body = new Blob([JSON.stringify({ lovedOneId: lovedOne.id, transcript: fresh })], { type: "application/json" });
-  navigator.sendBeacon?.(`/api/clones/${id}/calls`, body);
-}
+// (After a call the server files what was said into both Life Stories, from its own call log.)
 
 // ---------- Load + face progress ----------
 async function load() {
@@ -592,14 +589,7 @@ async function startCall() {
   el.overlay.hidden = true;
   el.controls.hidden = false;
 
-  vad = new VoiceDetector(mic, {
-    onStart: () => (note("vad.speechStarted"), setStatus("Listening…", "live")),
-    onUtterance: (wav, stats) => (note("vad.utterance", { ...stats, bytes: wav.size }), runTurn("turn", wav)),
-    onDiscard: (stats) => {
-      note("vad.discarded", { ...stats, why: `only ${stats.voicedMs} ms sounded like speech (needs ${vad.minVoicedMs})` });
-      if (!busy) setStatus(muted ? "Muted" : "Your turn — go ahead and talk", muted ? "" : "ok");
-    },
-  });
+  vad = await startVoiceDetection();
   stopLevels = trackLevels();
   levelTimer = setInterval(() => {
     el.level.style.width = `${Math.min(100, mic.level * 900)}%`;
@@ -609,11 +599,60 @@ async function startCall() {
   await runTurn("greet", null);
 }
 
+// Silero (neural) voice detection, or the loudness-based detector if the model can't load.
+async function startVoiceDetection() {
+  const handlers = {
+    onStart: () => {
+      note("vad.speechStarted");
+      setStatus("Listening…", "live");
+      // They paused, we started answering, and now they're still talking: drop that answer (nothing
+      // has been said yet) and send everything they said as one turn when they finish.
+      if (busy && pending && !pending.speaking) {
+        carry = pending.wav;
+        note("turn.continued", { turn: pending.turnId, why: "they kept talking before the reply started" });
+        pending.userEl?.remove();
+        pending.continued = true;
+        current?.abort();
+        if (face?.kind === "tavus") face.interrupt(); // the server may already be sending it audio
+      }
+    },
+    onUtterance: async (wav, stats) => {
+      note("vad.utterance", { ...stats, bytes: wav.size });
+      if (carry) [wav, carry] = [await joinWavs(carry, wav), null];
+      runTurn("turn", wav);
+    },
+    onDiscard: (stats) => {
+      note("vad.discarded", { ...stats, why: `only ${stats.speechMs ?? stats.voicedMs} ms sounded like speech (needs ${vad.minVoicedMs})` });
+      if (carry) {
+        const wav = carry;
+        carry = null;
+        return runTurn("turn", wav);
+      }
+      if (!busy) setStatus(muted ? "Muted" : "Your turn — go ahead and talk", muted ? "" : "ok");
+    },
+  };
+  const t = performance.now();
+  try {
+    const { SileroDetector } = await voiceModule;
+    const d = await Promise.race([
+      SileroDetector.create(mic, handlers),
+      new Promise((_, reject) => setTimeout(() => reject(new Error("the voice model took over 20 s to load")), 20000)),
+    ]);
+    note("vad.ready", { engine: "silero", loadMs: Math.round(performance.now() - t) });
+    return d;
+  } catch (err) {
+    note("vad.fallback", { engine: "energy", error: errText(err) });
+    const d = new VoiceDetector(mic, handlers);
+    d.engine = "energy";
+    return d;
+  }
+}
+
 function listen(prompt = "Your turn — go ahead and talk") {
   if (!mic || busy || switching) return;
   // Wait until the AI version has finished speaking so the mic doesn't hear it. Video faces
   // (Tavus, Anam) play a little behind the audio we send, so give them more margin.
-  const margin = face && face.kind !== "voice" ? 1200 : 450;
+  const margin = !face || face.kind === "voice" ? 350 : face.kind === "tavus" ? 1200 : 900;
   const wait = Math.max(0, playbackEndsAt - performance.now()) + margin;
   clearTimeout(resumeTimer);
   resumeTimer = setTimeout(() => {
@@ -622,6 +661,18 @@ function listen(prompt = "Your turn — go ahead and talk") {
     vad.setEnabled(!muted);
     setStatus(muted ? "Muted" : prompt, muted ? "" : "ok");
   }, wait);
+}
+
+// Two 16 kHz WAV clips → one (the second's samples appended to the first's).
+async function joinWavs(a, b) {
+  const [x, y] = await Promise.all([a.arrayBuffer(), b.arrayBuffer()]);
+  const out = new Uint8Array(x.byteLength + y.byteLength - 44);
+  out.set(new Uint8Array(x));
+  out.set(new Uint8Array(y, 44), x.byteLength);
+  const v = new DataView(out.buffer);
+  v.setUint32(4, out.length - 8, true);
+  v.setUint32(40, out.length - 44, true);
+  return new Blob([out], { type: "audio/wav" });
 }
 
 async function runTurn(kind, wav) {
@@ -635,7 +686,10 @@ async function runTurn(kind, wav) {
   busy = true;
   let missed = false;
   let failed = false;
-  vad?.setEnabled(false);
+  // Silero keeps listening while we work out the reply, in case they were only pausing; it stops
+  // as soon as the reply starts playing (the mic would hear it). The loudness detector stops now.
+  const turnState = (pending = { turnId, wav, speaking: false, continued: false, userEl: null });
+  if (!wav || vad?.engine !== "silero") vad?.setEnabled(false);
   setStatus(wav ? "Thinking…" : "Connecting…", "warn");
   current = new AbortController();
   const tavusConversationId = face?.kind === "tavus" ? face.conversationId : undefined;
@@ -682,7 +736,7 @@ async function runTurn(kind, wav) {
       quiet();
       if (msg.type === "transcript") {
         userText = msg.text;
-        if (userText) addLog(lovedOne?.label || clone.lovedOneName, userText, true);
+        if (userText) turnState.userEl = addLog(lovedOne?.label || clone.lovedOneName, userText, true);
       } else if (msg.type === "text") {
         if (firstText === null) firstText = since();
         if (msg.reset) reply = "";
@@ -695,7 +749,11 @@ async function runTurn(kind, wav) {
       } else if (msg.type === "audio") {
         const bytes = msg.pcm ? b64ToBytes(msg.pcm) : null;
         const length = bytes ? bytes.length : msg.bytes || 0;
-        if (firstAudio === null) firstAudio = since();
+        if (firstAudio === null) {
+          firstAudio = since();
+          turnState.speaking = true;
+          vad?.setEnabled(false);
+        }
         audioBytes += length;
         playbackEndsAt = Math.max(playbackEndsAt, performance.now()) + (length / BYTES_PER_SECOND) * 1000;
         if (bytes) face?.audio(bytes);
@@ -720,7 +778,7 @@ async function runTurn(kind, wav) {
       }
     }
   } catch (err) {
-    if (!stalled && err.name === "AbortError") note("turn.cancelled", { turn: turnId, ms: since() });
+    if (!stalled && err.name === "AbortError" && !turnState.continued) note("turn.cancelled", { turn: turnId, ms: since() });
     if (stalled || err.name !== "AbortError") {
       if (stalled) err = new Error("No answer from the server for a minute.");
       note(stalled ? "turn.stalled" : "turn.error", { turn: turnId, error: errText(err), ms: since(), firstTextMs: firstText, firstAudioMs: firstAudio });
@@ -731,8 +789,10 @@ async function runTurn(kind, wav) {
     }
   } finally {
     clearTimeout(watchdog);
-    current = null;
+    if (pending === turnState) pending = null;
+    if (current === turn) current = null;
     busy = false;
+    if (turnState.continued) return setStatus("Listening…", "live"); // still talking; their next utterance carries this one
     setTimeout(() => {
       if (!busy) el.caption.textContent = "";
     }, Math.max(0, playbackEndsAt - performance.now()) + 1500);
@@ -767,7 +827,6 @@ addEventListener("pagehide", () => {
     note("call.end", { reason: "page closed", seconds: Math.round((Date.now() - callStartedAt) / 1000) });
     flushLog();
     face?.stop();
-    sendForLearning();
   }
 });
 
@@ -782,11 +841,11 @@ async function endCall(message) {
   clearTimeout(resumeTimer);
   vad?.destroy();
   mic?.close();
+  pending = carry = null;
   try {
     await face?.stop();
   } catch {}
   face = mic = vad = null;
-  sendForLearning();
   speaking(false);
   el.controls.hidden = true;
   el.overlay.hidden = false;
