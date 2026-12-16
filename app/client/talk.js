@@ -45,6 +45,55 @@ let resumeTimer = null;
 let pollTimer = null;
 let switching = null; // the face kind being switched to mid-call
 
+// ---------- Call log ----------
+// Everything that happens on a call is recorded (in batches) for diagnosing problems: admins read it at
+// /admin → Calls. The server adds its side of each turn under the same call id. No audio is recorded.
+let callId = null;
+let callStartedAt = 0;
+let logQueue = [];
+let logTimer = null;
+function note(type, data = {}) {
+  if (!callId) return;
+  logQueue.push({ t: Date.now(), type, ...data });
+  if (!logTimer) logTimer = setTimeout(flushLog, 3000);
+}
+function flushLog() {
+  clearTimeout(logTimer);
+  logTimer = null;
+  while (callId && logQueue.length) {
+    const events = logQueue.splice(0, 100);
+    const meta = { face: face?.kind || el.faceSelect.value || null, lovedOneId: lovedOne?.id || null, lovedOneLabel: lovedOne?.label || null, userAgent: navigator.userAgent };
+    fetch(`/api/clones/${id}/call-log`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ callId, meta, events }), keepalive: true }).catch(() => {});
+  }
+}
+const errText = (err) => String(err?.message || err || "unknown error").slice(0, 500);
+addEventListener("error", (e) => note("page.error", { error: errText(e.error || e.message), where: `${e.filename || ""}:${e.lineno || ""}` }));
+addEventListener("unhandledrejection", (e) => note("page.error", { error: errText(e.reason), where: "promise" }));
+document.addEventListener("visibilitychange", () => note(document.hidden ? "page.hidden" : "page.visible"));
+
+// Every 5 seconds: how loud the mic was and what the voice detector was doing. Shows at a glance
+// whether speech is reaching the page at all, and whether it's loud enough to count as speech.
+let levelStats = null;
+function trackLevels() {
+  levelStats = { max: 0, sum: 0, frames: 0, loudMs: 0 };
+  const off = mic.onFrame((f, rms) => {
+    levelStats.max = Math.max(levelStats.max, rms);
+    levelStats.sum += rms;
+    levelStats.frames++;
+    if (vad && rms > vad.threshold) levelStats.loudMs += (f.length / mic.sampleRate) * 1000;
+  });
+  const timer = setInterval(() => {
+    const st = levelStats;
+    levelStats = { max: 0, sum: 0, frames: 0, loudMs: 0 };
+    note("mic.levels", {
+      max: +st.max.toFixed(4), avg: st.frames ? +(st.sum / st.frames).toFixed(4) : 0, loudMs: Math.round(st.loudMs),
+      threshold: vad?.threshold, listening: Boolean(vad?.enabled), busy, muted, audioContext: mic.ctx?.state,
+    });
+  }, 5000);
+  return () => (off(), clearInterval(timer));
+}
+let stopLevels = null;
+
 function setStatus(text, dot = "") {
   el.status.textContent = text;
   el.statusDot.className = `dot ${dot ? `dot--${dot}` : ""}`;
@@ -94,8 +143,11 @@ class SimliRenderer {
     this.client = new SimliClient(session.session_token, el.video, el.audio, null, LogLevel.ERROR);
     this.client.on("speaking", () => speaking(true));
     this.client.on("silent", () => speaking(false));
-    this.client.on("stop", () => inCall && !this.stopping && endCall("The video session ended."));
-    this.client.on("error", (d) => console.warn("Simli error", d));
+    this.client.on("stop", () => {
+      note("face.closed", { kind: "simli" });
+      if (inCall && !this.stopping) endCall("The video session ended.");
+    });
+    this.client.on("error", (d) => (console.warn("Simli error", d), note("face.error", { kind: "simli", error: errText(d) })));
     await this.client.start();
     showVideo(true);
   }
@@ -116,19 +168,32 @@ class AnamRenderer {
   kind = "anam";
   async start(session) {
     this.client = createAnamClient(session.sessionToken, { disableInputAudio: true });
-    this.client.addListener(AnamEvent.CONNECTION_CLOSED, (reason) => {
+    this.client.addListener(AnamEvent.CONNECTION_CLOSED, (reason, details) => {
+      note("face.closed", { kind: "anam", reason: errText(reason), details: details ? errText(details) : undefined, byUs: Boolean(this.stopping) });
       if (inCall && !this.stopping) endCall(`The video session ended (${reason}).`);
     });
+    for (const ev of ["CONNECTION_ESTABLISHED", "SESSION_READY", "VIDEO_PLAY_STARTED", "AUDIO_STREAM_STARTED", "SERVER_WARNING", "TALK_STREAM_INTERRUPTED", "MESSAGE_DELIVERY_FAILED"]) {
+      if (AnamEvent[ev]) this.client.addListener(AnamEvent[ev], (detail) => note(`anam.${ev.toLowerCase()}`, detail ? { detail: errText(typeof detail === "string" ? detail : JSON.stringify(detail)) } : {}));
+    }
     await this.client.streamToVideoElement("faceVideo");
     this.stream = this.client.createAgentAudioInputStream({ encoding: "pcm_s16le", sampleRate: 16000, channels: 1 });
     showVideo(true);
   }
   audio(bytes) {
-    this.stream.sendAudioChunk(bytes);
+    try {
+      this.stream.sendAudioChunk(bytes);
+    } catch (err) {
+      if (!this.audioFailed) note("face.audioError", { kind: "anam", error: errText(err) });
+      this.audioFailed = true;
+    }
     speaking(true);
   }
   endTurn() {
-    this.stream.endSequence();
+    try {
+      this.stream.endSequence();
+    } catch (err) {
+      note("face.audioError", { kind: "anam", error: errText(err), at: "endSequence" });
+    }
     setTimeout(() => performance.now() >= playbackEndsAt && speaking(false), Math.max(0, playbackEndsAt - performance.now()) + 100);
   }
   interrupt() {
@@ -167,11 +232,16 @@ class TavusRenderer {
     this.call.on("app-message", ({ data }) => {
       const role = data?.properties?.role;
       if (role !== "pal" && role !== "replica") return;
-      if (data.event_type === "conversation.started_speaking") speaking(true);
-      if (data.event_type === "conversation.stopped_speaking") speaking(false);
+      if (data.event_type === "conversation.started_speaking") speaking(true), note("tavus.startedSpeaking");
+      if (data.event_type === "conversation.stopped_speaking") speaking(false), note("tavus.stoppedSpeaking");
     });
-    this.call.on("left-meeting", () => inCall && !this.stopping && endCall("The video session ended."));
-    this.call.on("error", (e) => console.warn("Daily error", e));
+    this.call.on("left-meeting", () => {
+      note("face.closed", { kind: "tavus", byUs: Boolean(this.stopping) });
+      if (inCall && !this.stopping) endCall("The video session ended.");
+    });
+    this.call.on("error", (e) => (console.warn("Daily error", e), note("face.error", { kind: "tavus", error: errText(e?.errorMsg || e?.error || e) })));
+    this.call.on("participant-joined", ({ participant }) => !participant?.local && note("tavus.faceJoined"));
+    this.call.on("participant-left", ({ participant }) => !participant?.local && note("tavus.faceLeft"));
     const join = { url: session.conversationUrl, startVideoOff: true, startAudioOff: true };
     if (session.meetingToken) join.token = session.meetingToken;
     await this.call.join(join);
@@ -397,11 +467,13 @@ async function openFace(requested) {
   const session = await fetch(`/api/clones/${id}/session`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ face: requested || undefined }),
+    body: JSON.stringify({ face: requested || undefined, callId }),
   })
     .then((r) => r.json())
-    .catch(() => ({ mode: "voice-only" }));
+    .catch((err) => ({ mode: "voice-only", warning: `Couldn't start the face: ${errText(err)}` }));
   if (session.warning) el.notes.textContent = session.warning;
+  note("face.session", { requested: requested || "best", mode: session.mode, face: session.face?.kind, warning: session.warning || undefined });
+  const faceT0 = performance.now();
 
   const kind = { tavus: "tavus", anam: "anam", simli: "simli" }[session.mode] || "voice";
   const endMeter = meterFor(session.meterId);
@@ -415,8 +487,10 @@ async function openFace(requested) {
       return stop();
     };
     setFaceChip(kind === "voice" ? { kind, label: "Voice only" } : session.face || { kind, label: kind });
+    note("face.started", { kind, ms: Math.round(performance.now() - faceT0) });
   } catch (err) {
     console.warn("Face failed, falling back to voice only", err);
+    note("face.failed", { kind, error: errText(err), ms: Math.round(performance.now() - faceT0) });
     endMeter();
     await r?.stop().catch(() => {});
     r = new VoiceRenderer();
@@ -447,6 +521,7 @@ function meterFor(meterId) {
 async function switchFace(kind) {
   if (!inCall || switching || face?.kind === kind) return renderFaceToggle();
   switching = kind;
+  note("face.switch", { from: face?.kind || null, to: kind });
   el.faceSelect.value = kind;
   renderFaceToggle();
   current?.abort(); // stop whatever is being said; the new face picks up from the next turn
@@ -488,9 +563,24 @@ async function startCall() {
   el.start.disabled = true;
   el.error.hidden = true;
   setStatus("Connecting…", "warn");
+  callId = crypto.randomUUID();
+  callStartedAt = Date.now();
+  note("call.start", { requestedFace: el.faceSelect.value || "best", lovedOne: lovedOne?.label || null, screen: `${innerWidth}x${innerHeight}`, online: navigator.onLine });
   try {
     mic = await new Mic().open();
-  } catch {
+    const track = mic.stream.getAudioTracks()[0];
+    const settings = track?.getSettings?.() || {};
+    note("mic.opened", {
+      device: track?.label || null, sampleRate: mic.sampleRate, audioContext: mic.ctx.state,
+      echoCancellation: settings.echoCancellation, noiseSuppression: settings.noiseSuppression, autoGainControl: settings.autoGainControl,
+    });
+    track?.addEventListener("ended", () => note("mic.lost", { why: "track ended" }));
+    track?.addEventListener("mute", () => note("mic.muted", { why: "the browser or system muted the mic" }));
+    track?.addEventListener("unmute", () => note("mic.unmuted"));
+  } catch (err) {
+    note("mic.failed", { error: errText(err) });
+    flushLog();
+    callId = null;
     el.start.disabled = false;
     return showError("Microphone access is needed for the call. Allow it in your browser and try again.");
   }
@@ -503,10 +593,14 @@ async function startCall() {
   el.controls.hidden = false;
 
   vad = new VoiceDetector(mic, {
-    onStart: () => setStatus("Listening…", "live"),
-    onUtterance: (wav) => runTurn("turn", wav),
-    onDiscard: () => !busy && setStatus(muted ? "Muted" : "Your turn — go ahead and talk", muted ? "" : "ok"),
+    onStart: () => (note("vad.speechStarted"), setStatus("Listening…", "live")),
+    onUtterance: (wav, stats) => (note("vad.utterance", { ...stats, bytes: wav.size }), runTurn("turn", wav)),
+    onDiscard: (stats) => {
+      note("vad.discarded", { ...stats, why: `only ${stats.voicedMs} ms sounded like speech (needs ${vad.minVoicedMs})` });
+      if (!busy) setStatus(muted ? "Muted" : "Your turn — go ahead and talk", muted ? "" : "ok");
+    },
   });
+  stopLevels = trackLevels();
   levelTimer = setInterval(() => {
     el.level.style.width = `${Math.min(100, mic.level * 900)}%`;
   }, 80);
@@ -524,12 +618,20 @@ function listen(prompt = "Your turn — go ahead and talk") {
   clearTimeout(resumeTimer);
   resumeTimer = setTimeout(() => {
     if (busy || !vad) return;
+    note("listening", { muted, waitedMs: Math.round(wait) });
     vad.setEnabled(!muted);
     setStatus(muted ? "Muted" : prompt, muted ? "" : "ok");
   }, wait);
 }
 
 async function runTurn(kind, wav) {
+  const turnId = crypto.randomUUID().slice(0, 8);
+  const turnT0 = performance.now();
+  const since = () => Math.round(performance.now() - turnT0);
+  let firstText = null;
+  let firstAudio = null;
+  let audioBytes = 0;
+  note("turn.sent", { turn: turnId, kind, face: face?.kind || null, audioBytes: wav?.size || 0 });
   busy = true;
   let missed = false;
   let failed = false;
@@ -547,9 +649,11 @@ async function runTurn(kind, wav) {
     if (tavusConversationId) body.append("tavusConversationId", tavusConversationId);
     if (lovedOne) body.append("lovedOneId", lovedOne.id);
     if (face) body.append("face", face.kind);
+    body.append("callId", callId);
+    body.append("turnId", turnId);
   } else {
     headers = { "Content-Type": "application/json" };
-    body = JSON.stringify({ tavusConversationId, lovedOneId: lovedOne?.id, face: face?.kind });
+    body = JSON.stringify({ tavusConversationId, lovedOneId: lovedOne?.id, face: face?.kind, callId, turnId });
   }
 
   let userText = null;
@@ -580,6 +684,7 @@ async function runTurn(kind, wav) {
         userText = msg.text;
         if (userText) addLog(lovedOne?.label || clone.lovedOneName, userText, true);
       } else if (msg.type === "text") {
+        if (firstText === null) firstText = since();
         if (msg.reset) reply = "";
         reply += msg.delta;
         replyEl = replyEl || addLog(clone.name, "");
@@ -590,11 +695,18 @@ async function runTurn(kind, wav) {
       } else if (msg.type === "audio") {
         const bytes = msg.pcm ? b64ToBytes(msg.pcm) : null;
         const length = bytes ? bytes.length : msg.bytes || 0;
+        if (firstAudio === null) firstAudio = since();
+        audioBytes += length;
         playbackEndsAt = Math.max(playbackEndsAt, performance.now()) + (length / BYTES_PER_SECOND) * 1000;
         if (bytes) face?.audio(bytes);
       } else if (msg.type === "error") {
+        note("turn.serverError", { turn: turnId, error: msg.error });
         throw new Error(msg.error);
       } else if (msg.type === "done") {
+        note("turn.received", {
+          turn: turnId, ms: since(), empty: Boolean(msg.empty), reason: msg.reason, heard: userText, firstTextMs: firstText, firstAudioMs: firstAudio,
+          audioSeconds: +(audioBytes / BYTES_PER_SECOND).toFixed(2), face: face?.kind || null,
+        });
         face?.endTurn();
         if (msg.empty && wav) {
           missed = true;
@@ -608,8 +720,10 @@ async function runTurn(kind, wav) {
       }
     }
   } catch (err) {
+    if (!stalled && err.name === "AbortError") note("turn.cancelled", { turn: turnId, ms: since() });
     if (stalled || err.name !== "AbortError") {
       if (stalled) err = new Error("No answer from the server for a minute.");
+      note(stalled ? "turn.stalled" : "turn.error", { turn: turnId, error: errText(err), ms: since(), firstTextMs: firstText, firstAudioMs: firstAudio });
       console.error(err);
       el.notes.textContent = `Problem: ${err.message}`;
       setStatus("Something went wrong — try again", "bad");
@@ -627,6 +741,7 @@ async function runTurn(kind, wav) {
 }
 
 function stopSpeaking() {
+  note("interrupt");
   current?.abort();
   face?.interrupt();
   playbackEndsAt = performance.now();
@@ -638,6 +753,7 @@ function stopSpeaking() {
 el.interrupt.addEventListener("click", stopSpeaking);
 el.mute.addEventListener("click", () => {
   muted = !muted;
+  note(muted ? "muted" : "unmuted");
   el.mute.classList.toggle("is-off", muted);
   el.mute.setAttribute("aria-label", muted ? "Unmute microphone" : "Mute microphone");
   if (muted) {
@@ -648,6 +764,8 @@ el.mute.addEventListener("click", () => {
 el.end.addEventListener("click", () => endCall());
 addEventListener("pagehide", () => {
   if (inCall) {
+    note("call.end", { reason: "page closed", seconds: Math.round((Date.now() - callStartedAt) / 1000) });
+    flushLog();
     face?.stop();
     sendForLearning();
   }
@@ -657,6 +775,9 @@ async function endCall(message) {
   if (!inCall) return;
   inCall = false;
   current?.abort();
+  note("call.end", { reason: message || "hung up", seconds: Math.round((Date.now() - callStartedAt) / 1000), turns: history.filter((m) => m.role === "user").length });
+  stopLevels?.();
+  stopLevels = null;
   clearInterval(levelTimer);
   clearTimeout(resumeTimer);
   vad?.destroy();
@@ -676,6 +797,8 @@ async function endCall(message) {
   el.start.textContent = "Call again";
   el.start.disabled = false;
   setStatus("Not connected");
+  flushLog();
+  callId = null;
 }
 
 el.del.addEventListener("click", async () => {

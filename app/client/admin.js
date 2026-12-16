@@ -20,7 +20,7 @@ let ownerFilter = null; // user id, when "View AI versions" is clicked on a user
 
 let me = null;
 
-$("refresh").addEventListener("click", () => (tab === "spend" ? ((spend = null), renderSpend()) : refresh()));
+$("refresh").addEventListener("click", () => (tab === "spend" ? ((spend = null), renderSpend()) : tab === "calls" ? ((callsData = null), renderCalls()) : refresh()));
 $("search").addEventListener("input", () => {
   ownerFilter = null;
   render();
@@ -80,6 +80,7 @@ function render() {
   $("foot").hidden = spending;
   if (spending) return renderSpend();
   if (tab === "users") renderUsers();
+  else if (tab === "calls") renderCalls();
   else renderClones();
   $("foot").textContent =
     data.mode === "clerk"
@@ -88,6 +89,46 @@ function render() {
 }
 
 const q = () => $("search").value.trim().toLowerCase();
+
+// ---------- Calls: every call's log, newest first ----------
+let callsData = null;
+const dur = (ms) => (ms < 60000 ? `${Math.round(ms / 1000)} s` : `${Math.floor(ms / 60000)} min ${Math.round((ms % 60000) / 1000)} s`);
+async function renderCalls() {
+  if (!callsData) {
+    $("table").innerHTML = `<p class="muted" style="padding:20px">Loading calls…</p>`;
+    try {
+      callsData = await call("/api/admin/calls");
+    } catch (err) {
+      $("table").innerHTML = `<p class="notice notice--bad" style="margin:16px">${esc(err.message)}</p>`;
+      return;
+    }
+    if (tab !== "calls") return;
+  }
+  const term = q();
+  const rows = callsData.calls.filter((c) => !term || [c.cloneName, c.ownerEmail, c.info?.lovedOne, c.id, c.cloneId].some((v) => String(v || "").toLowerCase().includes(term)));
+  $("foot").textContent = `Each call's log shows what happened, step by step, in the browser and on the server. Kept ${callsData.keepDays} days. No audio is recorded; what was said is.`;
+  if (!rows.length) {
+    $("table").innerHTML = `<p class="muted" style="padding:20px">No calls${term ? " match" : " yet"}.</p>`;
+    return;
+  }
+  $("table").innerHTML =
+    `<table><thead><tr><th>When</th><th>AI version</th><th>Who called</th><th>Face</th><th>Length</th><th>Turns</th><th>Problems</th><th></th></tr></thead><tbody>` +
+    rows
+      .map(
+        (c) => `<tr>
+        <td>${esc(new Date(c.startedAt).toLocaleString())}<div class="muted">${esc(ago(c.startedAt))}</div></td>
+        <td><b>${esc(c.cloneName)}</b>${c.ownerEmail ? `<div class="muted">${esc(c.ownerEmail)}</div>` : ""}</td>
+        <td>${esc(c.info?.lovedOne || "—")}</td>
+        <td>${esc(c.info?.face || "—")}</td>
+        <td>${esc(dur(Date.parse(c.lastAt) - Date.parse(c.startedAt)))}</td>
+        <td>${c.turns}</td>
+        <td>${c.problems ? `<span class="st"><span class="dot dot--bad"></span>${c.problems}</span>` : `<span class="muted">0</span>`}</td>
+        <td><a class="btn btn--ghost btn--sm" href="/admin/calls/${esc(c.id)}" target="_blank" rel="noopener">Open log</a></td>
+      </tr>`,
+      )
+      .join("") +
+    `</tbody></table>`;
+}
 
 function faceCell(f, kind) {
   if (!f || f.status === "off") return `<span class="muted">Off</span>`;

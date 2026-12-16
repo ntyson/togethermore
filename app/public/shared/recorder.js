@@ -129,14 +129,15 @@ export class VoiceDetector {
     if (loud) this.voicedMs += ms;
     if (this.quietMs >= this.silenceMs || this.spokenMs >= this.maxMs) {
       // A short blip (a click, a cough, the speaker's own echo) isn't speech: drop it.
+      const stats = { voicedMs: Math.round(this.voicedMs), spokenMs: Math.round(this.spokenMs), cut: this.spokenMs >= this.maxMs };
       if (this.voicedMs < this.minVoicedMs) {
         this.reset();
-        this.onDiscard?.();
+        this.onDiscard?.(stats);
         return;
       }
       const wav = encodeWav(concat(this.frames), this.mic.sampleRate, 16000);
       this.reset();
-      this.onUtterance?.(wav);
+      this.onUtterance?.(wav, stats);
     }
   }
   destroy() {
