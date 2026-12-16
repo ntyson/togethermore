@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Video call — TogetherMore</title>
+  <link rel="icon" href="/images/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Urbanist:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+  <style>
+    .call { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 20px; padding-bottom: 40px; }
+    @media (max-width: 900px) { .call { grid-template-columns: 1fr; } }
+    .stage { position: relative; border-radius: 26px; overflow: hidden; background: #000; aspect-ratio: 1; max-height: calc(100vh - 140px); width: 100%;
+      box-shadow: 0 0 0 1px var(--line), 0 40px 120px -30px rgba(96,35,120,.6); }
+    .stage video, .stage .photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+    .stage .photo { filter: saturate(.95); transition: transform 6s ease; }
+    .stage.is-speaking .photo { transform: scale(1.03); }
+    .stage__top { position: absolute; left: 16px; right: 16px; top: 16px; display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+    .stage__top .chip { background: rgba(0,0,0,.55); backdrop-filter: blur(10px); }
+    .caption { position: absolute; left: 50%; bottom: 96px; translate: -50% 0; width: min(90%, 640px); text-align: center; font-size: clamp(18px, 2.2vw, 24px);
+      font-weight: 500; text-shadow: 0 2px 12px rgba(0,0,0,.9); line-height: 1.35; }
+    .controls { position: absolute; left: 0; right: 0; bottom: 18px; display: flex; justify-content: center; gap: 12px; }
+    .round { width: 58px; height: 58px; border-radius: 50%; border: 0; cursor: pointer; display: grid; place-items: center; font-size: 22px;
+      background: rgba(255,255,255,.16); backdrop-filter: blur(10px); color: #fff; }
+    .round--end { background: #ff4d5e; }
+    .round.is-off { background: #fff; color: #000; }
+    .overlay { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 24px;
+      background: radial-gradient(closest-side, rgba(0,0,0,.25), rgba(0,0,0,.75)); }
+    .overlay > div { display: grid; gap: 16px; justify-items: center; }
+    .ring { width: 18px; height: 18px; border-radius: 50%; background: var(--ok); }
+    .side { display: grid; gap: 14px; align-content: start; }
+    .status { display: flex; align-items: center; gap: 12px; font-weight: 600; font-size: 18px; }
+    .log { display: grid; gap: 10px; max-height: 50vh; overflow: auto; font-size: 15px; }
+    .log p { padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,.05); }
+    .log p.me { background: rgba(34,83,162,.22); }
+    .log b { display: block; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted-2); margin-bottom: 2px; }
+    .levelbar { height: 6px; border-radius: 999px; background: rgba(255,255,255,.08); overflow: hidden; }
+    .levelbar span { display: block; height: 100%; width: 0; background: var(--ok); transition: width .08s; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="top">
+      <a href="/"><img src="/images/logo.svg" alt="TogetherMore"></a>
+      <div style="display:flex;gap:8px">
+        <a class="btn btn--ghost btn--sm" href="/">All AI versions</a>
+        <button class="btn btn--danger btn--sm" id="delete" type="button">Delete</button>
+      </div>
+    </header>
+    <div class="call">
+      <div class="stage" id="stage">
+        <img class="photo" id="photo" alt="">
+        <video id="simliVideo" autoplay playsinline hidden></video>
+        <audio id="simliAudio" autoplay></audio>
+        <div class="stage__top">
+          <span class="chip" id="who"></span>
+          <span class="chip" id="faceChip" hidden></span>
+        </div>
+        <p class="caption" id="caption"></p>
+        <div class="controls" id="controls" hidden>
+          <button class="round" id="mute" type="button" aria-label="Mute microphone" title="Mute">🎙️</button>
+          <button class="round" id="interrupt" type="button" aria-label="Stop talking" title="Stop talking">✋</button>
+          <button class="round round--end" id="end" type="button" aria-label="End call" title="End call">✕</button>
+        </div>
+        <div class="overlay" id="overlay">
+          <div>
+            <h1 style="font-size:clamp(28px,4vw,44px)" id="title">Loading…</h1>
+            <p class="muted" id="subtitle"></p>
+            <button class="btn btn--brand btn--lg" id="start" type="button" hidden>Start video call</button>
+            <p class="notice notice--bad" id="error" hidden></p>
+          </div>
+        </div>
+      </div>
+      <aside class="side">
+        <div class="card" style="display:grid;gap:12px">
+          <div class="status"><span class="dot" id="statusDot"></span><span id="status">Not connected</span></div>
+          <div class="levelbar" title="Microphone level"><span id="level"></span></div>
+          <p class="muted small" id="hint">Just talk. It listens when you speak and answers when you pause.</p>
+        </div>
+        <div class="card" style="display:grid;gap:10px">
+          <h3 style="font-size:16px">Conversation</h3>
+          <div class="log" id="log"><p class="muted small" style="background:none;padding:0">Nothing said yet.</p></div>
+        </div>
+        <p class="muted small" id="notes"></p>
+      </aside>
+    </div>
+  </div>
+  <script type="module" src="/build/talk.js"></script>
+</body>
+</html>

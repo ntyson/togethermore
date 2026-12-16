@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TogetherMore demo</title>
+  <link rel="icon" href="/images/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Urbanist:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+  <style>
+    .hero { padding: 40px 0 28px; display: grid; gap: 14px; max-width: 720px; }
+    .hero h1 { font-size: clamp(36px, 5vw, 56px); }
+    .list { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px; padding-bottom: 60px; }
+    .clone { display: grid; gap: 12px; text-decoration: none; padding: 14px; }
+    .clone img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 14px; background: var(--ink-2); }
+    .clone h3 { font-size: 20px; }
+    .clone:hover { border-color: rgba(255,255,255,.3); }
+    .setup { display: grid; gap: 8px; margin-bottom: 24px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="top">
+      <a href="/"><img src="/images/logo.svg" alt="TogetherMore"></a>
+      <span class="tag">Demo</span>
+    </header>
+    <section class="hero">
+      <h1>Create an <span class="gradient-text">AI version of you.</span></h1>
+      <p class="muted">Record a photo, about a minute of your voice and a few stories. Then your loved one can talk with you on a live video call, any time.</p>
+      <div><a class="btn btn--brand btn--lg" href="/create">Create an AI version →</a></div>
+    </section>
+    <div class="setup" id="setup"></div>
+    <h2 style="font-size:22px;margin-bottom:14px">AI versions</h2>
+    <div class="list" id="list"><p class="muted">Loading…</p></div>
+  </div>
+  <script type="module">
+    const cfg = await fetch("/api/config").then((r) => r.json());
+    const setup = document.getElementById("setup");
+    const missing = [];
+    if (!cfg.hasAnthropic) missing.push("ANTHROPIC_API_KEY (conversation)");
+    if (!cfg.hasEleven) missing.push("ELEVENLABS_API_KEY (voice clone, speech, transcription)");
+    if (missing.length) setup.innerHTML = `<div class="notice notice--bad">The server is missing: ${missing.join(", ")}. Add them as environment variables and restart.</div>`;
+    if (!cfg.hasSimli) setup.insertAdjacentHTML("beforeend", `<div class="notice">SIMLI_API_KEY isn't set, so calls run in voice-only mode with a photo instead of a live face.</div>`);
+
+    const clones = await fetch("/api/clones").then((r) => r.json());
+    const list = document.getElementById("list");
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+    const faceLabel = (f) => ({ completed: ["ok", "Own face ready"], pending: ["warn", "Face in queue"], processing: ["warn", "Face building"], failed: ["bad", "Face failed"], skipped: ["", "Voice only"] })[f.status] || ["", f.status || "Voice only"];
+    list.innerHTML = clones.length ? clones.map((c) => {
+      const [dot, label] = faceLabel(c.face);
+      return `<a class="card clone" href="/talk/${c.id}">
+        <img src="${c.photoUrl}" alt="">
+        <div><h3>${esc(c.name)}</h3><p class="muted small">Talks with ${esc(c.lovedOneName)}</p></div>
+        <span class="chip"><span class="dot dot--${dot}"></span>${label}</span>
+      </a>`;
+    }).join("") : `<p class="muted">No AI versions yet. Create the first one.</p>`;
+  </script>
+</body>
+</html>

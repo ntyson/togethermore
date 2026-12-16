@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Create your AI version — TogetherMore</title>
+  <link rel="icon" href="/images/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Urbanist:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+  <style>
+    .steps { display: flex; gap: 8px; margin: 10px 0 24px; flex-wrap: wrap; }
+    .steps li { list-style: none; padding: 7px 14px; border-radius: 999px; font-size: 14px; font-weight: 600; color: var(--muted-2); border: 1px solid var(--line); }
+    .steps li.is-active { color: #fff; background: var(--grad-btn); border-color: transparent; }
+    .steps li.is-done { color: var(--muted); }
+    .steps { padding: 0; }
+    .step { display: grid; gap: 20px; padding-bottom: 60px; }
+    .step h2 { font-size: clamp(28px, 3.6vw, 40px); }
+    .actions { display: flex; gap: 12px; justify-content: space-between; flex-wrap: wrap; }
+    .cam { position: relative; border-radius: 20px; overflow: hidden; background: var(--ink-2); aspect-ratio: 3 / 4; max-width: 420px; width: 100%; }
+    .cam video, .cam img { width: 100%; height: 100%; object-fit: cover; }
+    .cam video { transform: scaleX(-1); }
+    .cam .guide { position: absolute; inset: 8% 18% 0; border: 2px dashed rgba(255,255,255,.35); border-bottom: 0; border-radius: 50% 50% 0 0 / 30% 30% 0 0; pointer-events: none; }
+    .photo-row { display: grid; grid-template-columns: minmax(0, 420px) 1fr; gap: 28px; align-items: start; }
+    @media (max-width: 760px) { .photo-row { grid-template-columns: 1fr; } }
+    .tips { display: grid; gap: 10px; padding: 0; margin: 0; list-style: none; }
+    .tips li::before { content: "✓  "; color: var(--ok); font-weight: 700; }
+    .script { font-size: 20px; line-height: 1.7; max-height: 320px; overflow: auto; }
+    .rec { display: grid; gap: 14px; }
+    .rec__row { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+    .timer { font-variant-numeric: tabular-nums; font-size: 28px; font-weight: 600; min-width: 80px; }
+    .recbtn { width: 72px; height: 72px; border-radius: 50%; border: 0; cursor: pointer; background: #ff4d5e; box-shadow: 0 0 0 6px rgba(255,77,94,.2); display: grid; place-items: center; }
+    .recbtn span { width: 26px; height: 26px; border-radius: 50%; background: #fff; transition: all .2s; }
+    .recbtn.is-recording span { border-radius: 6px; }
+    .check { display: flex; gap: 12px; align-items: flex-start; cursor: pointer; }
+    .check input { width: 22px; height: 22px; margin-top: 2px; accent-color: var(--purple-2); flex: none; }
+    .faces { display: flex; gap: 10px; flex-wrap: wrap; }
+    .faces label { cursor: pointer; }
+    .faces input { position: absolute; opacity: 0; }
+    .faces span { display: inline-block; padding: 8px 14px; border-radius: 999px; border: 1px solid var(--line); font-weight: 600; font-size: 14px; }
+    .faces input:checked + span { background: var(--grad-btn); border-color: transparent; }
+    .faces input:focus-visible + span { outline: 2px solid var(--blue-2); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="top">
+      <a href="/"><img src="/images/logo.svg" alt="TogetherMore"></a>
+      <a class="btn btn--ghost btn--sm" href="/">Cancel</a>
+    </header>
+
+    <ol class="steps" id="steps">
+      <li>1. Consent</li><li>2. Photo</li><li>3. Voice</li><li>4. About you</li><li>5. Create</li>
+    </ol>
+
+    <form id="form" novalidate>
+      <!-- 1. Consent -->
+      <section class="step" data-step="0">
+        <h2>First, your permission.</h2>
+        <div class="card" style="display:grid;gap:14px">
+          <p>TogetherMore will use your photo, your recorded voice and the stories you share to create an AI version of you that can talk with your loved one on video calls.</p>
+          <p class="muted">Your voice is cloned with ElevenLabs, your face is generated with Simli, and conversations are powered by Claude from Anthropic. You can delete your AI version at any time, which also deletes the cloned voice and face from those services.</p>
+          <label class="check"><input type="checkbox" name="consent" value="yes"><span>I am the person in the photo and the voice recording, I'm at least 18, and I agree to create an AI version of myself for this purpose.</span></label>
+          <label class="field"><span>Type your full name to confirm</span><input name="consentName" autocomplete="name"><small class="err" data-err="consentName"></small></label>
+          <small class="err" data-err="consent" style="color:var(--bad)"></small>
+        </div>
+        <div class="actions"><span></span><button class="btn btn--brand" type="button" data-next>Continue →</button></div>
+      </section>
+
+      <!-- 2. Photo -->
+      <section class="step" data-step="1" hidden>
+        <h2>Take a photo.</h2>
+        <div class="photo-row">
+          <div class="cam" id="cam">
+            <video id="camVideo" autoplay playsinline muted></video>
+            <img id="photoPreview" alt="Your photo" hidden>
+            <div class="guide" id="guide"></div>
+          </div>
+          <div style="display:grid;gap:18px">
+            <ul class="tips">
+              <li>Waist up, facing the camera, shoulders square</li>
+              <li>Even, soft light on your face. No strong shadows</li>
+              <li>Neutral, relaxed expression with your mouth closed</li>
+              <li>Hands visible and resting, no hats or sunglasses</li>
+            </ul>
+            <div style="display:flex;gap:10px;flex-wrap:wrap">
+              <button class="btn btn--light" type="button" id="snap">📸 Take photo</button>
+              <button class="btn btn--ghost" type="button" id="retake" hidden>Retake</button>
+              <label class="btn btn--ghost">Upload instead<input type="file" accept="image/jpeg,image/png,image/webp" id="upload" hidden></label>
+            </div>
+            <p class="muted small" id="camMsg"></p>
+            <small class="err" data-err="photo" style="color:var(--bad)"></small>
+          </div>
+        </div>
+        <div class="actions"><button class="btn btn--ghost" type="button" data-back>← Back</button><button class="btn btn--brand" type="button" data-next>Continue →</button></div>
+      </section>
+
+      <!-- 3. Voice -->
+      <section class="step" data-step="2" hidden>
+        <h2>Now, your voice.</h2>
+        <p class="muted">Find a quiet room. Read this out loud in your normal, relaxed voice, the way you'd talk to your loved one. Aim for about a minute (at least 30 seconds).</p>
+        <div class="card script" id="script"></div>
+        <div class="card rec">
+          <div class="rec__row">
+            <button class="recbtn" type="button" id="recBtn" aria-label="Start recording"><span></span></button>
+            <div class="timer" id="timer">0:00</div>
+            <div style="flex:1;min-width:160px;display:grid;gap:6px">
+              <div class="meter"><span id="level"></span></div>
+              <small class="muted" id="recMsg">Tap the red button to start recording.</small>
+            </div>
+          </div>
+          <audio id="playback" controls hidden style="width:100%"></audio>
+          <small class="err" data-err="voice" style="color:var(--bad)"></small>
+        </div>
+        <div class="actions"><button class="btn btn--ghost" type="button" data-back>← Back</button><button class="btn btn--brand" type="button" data-next>Continue →</button></div>
+      </section>
+
+      <!-- 4. About -->
+      <section class="step" data-step="3" hidden>
+        <h2>Tell us about you two.</h2>
+        <div class="card" style="display:grid;gap:16px">
+          <div class="grid2">
+            <label class="field"><span>Your first name</span><input name="name" placeholder="e.g. Sarah"><small class="err" data-err="name"></small></label>
+            <label class="field"><span>You are their…</span><input name="relationship" placeholder="e.g. daughter"></label>
+            <label class="field"><span>What do you call them?</span><input name="lovedOneName" placeholder="e.g. Mom"><small class="err" data-err="lovedOneName"></small></label>
+            <label class="field"><span>They are your…</span><input name="lovedOneRelationship" placeholder="e.g. mother"></label>
+          </div>
+          <label class="field"><span>How do you talk with them?</span><small>Nicknames, phrases you always say, your sense of humour.</small><textarea name="speakingStyle" placeholder="I call her 'Mama Bear'. I always end calls with 'love you to the moon'. I tease her about her terrible coffee."></textarea></label>
+          <label class="field"><span>Stories and memories you share</span><small>The more detail, the more it sounds like you.</small><textarea name="stories" style="min-height:160px" placeholder="Summers at the lake house in Michigan, Dad's blueberry pancakes, the time the canoe tipped over…"></textarea></label>
+          <div class="grid2">
+            <label class="field"><span>Things they love to talk about</span><textarea name="topics" placeholder="Her garden, the grandkids, Frank Sinatra, the Cubs"></textarea></label>
+            <label class="field"><span>Topics to avoid</span><textarea name="avoid" placeholder="Dad's passing, money, the house sale"></textarea></label>
+          </div>
+          <div class="field" id="facePick" hidden>
+            <span>Stand-in face while yours is being made</span>
+            <small>Simli takes a few hours to build your own face. Until then, calls use this face with your real voice.</small>
+            <div class="faces" id="faces"></div>
+          </div>
+        </div>
+        <div class="actions"><button class="btn btn--ghost" type="button" data-back>← Back</button><button class="btn btn--brand" type="button" data-next>Review →</button></div>
+      </section>
+
+      <!-- 5. Create -->
+      <section class="step" data-step="4" hidden>
+        <h2>Ready to create your AI version.</h2>
+        <div class="card" style="display:grid;gap:12px" id="summary"></div>
+        <div class="notice" id="faceNote" hidden></div>
+        <p class="notice notice--bad" id="submitError" hidden></p>
+        <div class="actions">
+          <button class="btn btn--ghost" type="button" data-back>← Back</button>
+          <button class="btn btn--brand btn--lg" type="submit" id="submit"><span id="submitLabel">Create my AI version</span><span class="spinner" id="submitSpin" hidden></span></button>
+        </div>
+      </section>
+    </form>
+  </div>
+  <script type="module" src="/create.js"></script>
+</body>
+</html>
