@@ -109,3 +109,16 @@ def test_identity_from_already_cropped_photo(engine, synth_clip):
     ident = engine.create_identity(synth_clip["frames"][0], already_cropped=True)
     s = engine.cfg.renderer.output_size
     assert ident.portrait.shape[:2] == (s, s)
+
+
+def test_odd_length_pcm_chunks(engine, identity):
+    from tmavatar.audio.features import pcm16_to_float
+
+    sess = engine.new_session(identity)
+    data = (np.random.default_rng(0).standard_normal(3001) * 3000).astype("<i2").tobytes()
+    for a, b in [(0, 1), (1, 1001), (1001, 1002), (1002, 4501), (4501, len(data))]:
+        sess.push_audio(data[a:b])
+    start = sess.opts.safety_frames * engine.cfg.audio.samples_per_frame
+    got = sess.speech.buf[start - sess.speech.offset : start - sess.speech.offset + 3001]
+    assert np.array_equal(got, pcm16_to_float(data))
+    sess.close()

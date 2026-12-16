@@ -119,6 +119,7 @@ class StreamingSession:
         self.cond = threading.Condition(threading.RLock())
         self.speech = _Timeline()
         self.partner = _Timeline()
+        self._carry = {"speech": b"", "partner": b""}  # a PCM16 sample split across two network chunks
         self.intervals: list[list[int]] = []  # scheduled speech [start, end) in samples
         self.speech_end = 0
         self.played = 0
@@ -131,12 +132,21 @@ class StreamingSession:
         self._worker: threading.Thread | None = None
 
     # ---- input -----------------------------------------------------------------------------------------------------
+    def _to_float(self, track: str, pcm: bytes | np.ndarray) -> np.ndarray:
+        if not isinstance(pcm, (bytes, bytearray, memoryview)):
+            return np.asarray(pcm, dtype=np.float32)
+        data = self._carry[track] + bytes(pcm)
+        even = len(data) & ~1
+        self._carry[track] = data[even:]
+        return pcm16_to_float(data[:even])
+
     def push_audio(self, pcm: bytes | np.ndarray) -> None:
-        """Speech to say (16 kHz mono; PCM16 bytes or float32). Appends to the current utterance or starts a new one."""
-        x = pcm16_to_float(pcm) if isinstance(pcm, (bytes, bytearray, memoryview)) else np.asarray(pcm, dtype=np.float32)
-        if len(x) == 0:
-            return
+        """Speech to say (16 kHz mono; PCM16 bytes or float32). Appends to the current utterance or starts a new one.
+        Byte chunks may have any length (streamed TTS can split a sample across chunks)."""
         with self.cond:
+            x = self._to_float("speech", pcm)
+            if len(x) == 0:
+                return
             cut = (self.played + self.opts.safety_frames) * self.spf
             start = self.speech_end if self.speech_end >= cut else cut
             self.speech.write(start, x)
@@ -150,13 +160,14 @@ class StreamingSession:
 
     def push_partner_audio(self, pcm: bytes | np.ndarray) -> None:
         """The other person's live microphone audio (optional): drives listening reactions."""
-        x = pcm16_to_float(pcm) if isinstance(pcm, (bytes, bytearray, memoryview)) else np.asarray(pcm, dtype=np.float32)
         with self.cond:
+            x = self._to_float("partner", pcm)
             self.partner.write(max(self.partner.end, self.played * self.spf), x)
 
     def clear(self) -> None:
         """Barge-in: drop all speech not yet shown; the face settles from where it is."""
         with self.cond:
+            self._carry["speech"] = b""
             cut_frame = self.played + self.opts.safety_frames
             cut = cut_frame * self.spf
             self.speech.zero_from(cut)

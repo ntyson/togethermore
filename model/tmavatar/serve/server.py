@@ -278,7 +278,12 @@ def create_app(engine: AvatarEngine, data_dir: str | Path, api_key: str | None, 
             elif kind == MSG_PARTNER:
                 e.session.push_partner_audio(payload)
         elif text:
-            msg = json.loads(text)
+            try:
+                msg = json.loads(text)
+            except ValueError:
+                return True  # ignore malformed control messages rather than dropping the call
+            if not isinstance(msg, dict):
+                return True
             if msg.get("type") == "clear":
                 e.session.clear()
             elif msg.get("type") == "close":
