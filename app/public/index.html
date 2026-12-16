@@ -16,6 +16,22 @@
     .clone h3 { font-size: 20px; }
     .clone:hover { border-color: rgba(255,255,255,.3); }
     .setup { display: grid; gap: 8px; margin-bottom: 24px; }
+    .how { list-style: none; padding: 0; margin: 6px 0 0; display: grid; gap: 8px; }
+    .how li { display: flex; gap: 12px; align-items: center; color: var(--muted); }
+    .how b { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--grad-btn); color: #fff; font-size: 13px; flex: none; }
+    .sec { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 26px 0 14px; flex-wrap: wrap; }
+    .sec h2 { font-size: 22px; }
+    .people { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
+    .person { display: grid; gap: 14px; align-content: start; }
+    .person h3 { font-size: 22px; }
+    .person .row { display: flex; gap: 8px; flex-wrap: wrap; }
+    .avs { display: grid; gap: 8px; }
+    .av { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 14px; background: rgba(255,255,255,.04); border: 1px solid var(--line); text-decoration: none; }
+    .av img { width: 40px; height: 40px; border-radius: 10px; object-fit: cover; background: var(--ink-2); }
+    .av span { flex: 1; font-weight: 600; }
+    .grow { display: grid; gap: 6px; }
+    .grow small { color: var(--muted-2); }
+    .person--add { place-items: center; text-align: center; min-height: 200px; border-style: dashed; text-decoration: none; }
   </style>
 </head>
 <body>
@@ -25,30 +41,30 @@
       <div id="account"></div>
     </header>
     <section class="hero">
-      <h1>Create an <span class="gradient-text">AI version of you.</span></h1>
-      <p class="muted">Record a photo, about a minute of your voice and a few stories. Then your loved one can talk with you on a live video call, any time.</p>
-      <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
-        <a class="btn btn--brand btn--lg" href="/create" id="createBtn">Create an AI version →</a>
-        <span class="muted small" id="quota"></span>
-      </div>
+      <h1>Stay close to <span class="gradient-text">the people you love.</span></h1>
+      <p class="muted">Start with the person you're doing this for. Then make your AI version, and keep adding to both of your life stories over time.</p>
+      <ol class="how">
+        <li><b>1</b> Add a loved one: a short profile of Mom, Dad, your husband…</li>
+        <li><b>2</b> Make your AI version: one short video of you.</li>
+        <li><b>3</b> Keep training: answer a few questions now and then, and calls get richer.</li>
+      </ol>
     </section>
     <div class="setup" id="setup"></div>
-    <h2 style="font-size:22px;margin-bottom:14px">Your AI versions</h2>
+
+    <div class="sec"><h2>Your loved ones</h2><a class="btn btn--ghost btn--sm" href="/people/new">+ Add a loved one</a></div>
+    <div class="people" id="lovedOnes"><p class="muted">Loading…</p></div>
+
+    <div class="sec"><h2>You</h2></div>
+    <div class="people" id="self"></div>
+
+    <div class="sec"><h2>Your AI versions</h2><span class="muted small" id="quota"></span></div>
     <div class="list" id="list"><p class="muted">Loading…</p></div>
   </div>
   <script type="module">
     import { startAuth } from "/build/auth.js";
     const me = await startAuth();
-    if (me.maxAiVersions) {
-      document.getElementById("quota").textContent = `${me.aiVersions} of ${me.maxAiVersions} used`;
-      if (me.aiVersions >= me.maxAiVersions) {
-        const b = document.getElementById("createBtn");
-        b.removeAttribute("href");
-        b.classList.replace("btn--brand", "btn--ghost");
-        b.textContent = "Limit reached";
-        document.getElementById("quota").textContent = `You've made ${me.aiVersions} of ${me.maxAiVersions}. Delete one to make another.`;
-      }
-    }
+    const atLimit = me.maxAiVersions && me.aiVersions >= me.maxAiVersions;
+    if (me.maxAiVersions) document.getElementById("quota").textContent = atLimit ? `You've made ${me.aiVersions} of ${me.maxAiVersions}. Delete one to make another.` : `${me.aiVersions} of ${me.maxAiVersions} used`;
     const cfg = await fetch("/api/config").then((r) => r.json());
     const setup = document.getElementById("setup");
     const missing = [];
@@ -61,8 +77,7 @@
     else if (!cfg.hasAnam) setup.insertAdjacentHTML("beforeend", `<div class="notice">ANAM_API_KEY isn't set, so there's no quick face while the HD face trains.</div>`);
     else if (!cfg.hasTavus) setup.insertAdjacentHTML("beforeend", `<div class="notice">TAVUS_API_KEY isn't set, so AI versions only get the quick face (no HD face).</div>`);
 
-    const clones = await fetch("/api/clones").then((r) => r.json());
-    const list = document.getElementById("list");
+    const [clones, people] = await Promise.all([fetch("/api/clones").then((r) => r.json()), fetch("/api/people").then((r) => r.json())]);
     const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
     const faceLabel = (c) => {
       const t = c.faces?.tavus?.status;
@@ -75,14 +90,50 @@
       const f = c.face || {};
       return ({ completed: ["ok", "Own face ready"], pending: ["warn", "Face in queue"], processing: ["warn", "Face building"], failed: ["bad", "Face failed"] })[f.status] || ["", "Voice only"];
     };
-    list.innerHTML = clones.length ? clones.map((c) => {
+    // How full a Life Story is: share of topics with at least one entry.
+    const grow = (p) => {
+      const ids = Object.keys(p.coverage).filter((t) => t !== "calls" && t !== "other");
+      const filled = ids.filter((t) => p.coverage[t] > 0).length;
+      return `<div class="grow"><div class="meter"><span style="width:${Math.round((filled / ids.length) * 100)}%"></span></div>
+        <small>Life Story: ${p.entries} ${p.entries === 1 ? "entry" : "entries"} · ${filled} of ${ids.length} topics started</small></div>`;
+    };
+
+    const L = people.lovedOnes;
+    document.getElementById("lovedOnes").innerHTML = L.map((p) => {
+      const avs = p.aiVersions.map((a) => `<a class="av" href="/talk/${a.id}?for=${p.id}"><img src="${a.photoUrl}" alt=""><span>${esc(a.name)}</span><span class="btn btn--brand btn--sm" style="flex:none">Call</span></a>`).join("");
+      const make = !p.aiVersions.length
+        ? clones.length
+          ? `<a class="btn btn--light btn--sm" href="/people/${p.id}#ai">Choose an AI version for ${esc(p.label)}</a>`
+          : atLimit ? "" : `<a class="btn btn--light btn--sm" href="/create?for=${p.id}">Make your AI version for ${esc(p.label)} →</a>`
+        : "";
+      return `<div class="card person">
+        <div><h3>${esc(p.label)}</h3><p class="muted small">${esc([p.name && p.name !== p.label ? p.name : "", p.relationship ? `your ${p.relationship}` : ""].filter(Boolean).join(", "))}</p></div>
+        ${grow(p)}
+        ${avs ? `<div class="avs">${avs}</div>` : ""}
+        <div class="row">${make}<a class="btn btn--ghost btn--sm" href="/people/${p.id}/train">Train ${esc(p.label)}'s story</a><a class="btn btn--ghost btn--sm" href="/people/${p.id}">Profile</a></div>
+      </div>`;
+    }).join("") + `<a class="card person person--add" href="/people/new"><div><h3>+ Add a loved one</h3><p class="muted small">Mom, Dad, a husband or wife, a grandparent…<br>Just the basics. It takes a minute.</p></div></a>`;
+
+    const S = people.self;
+    document.getElementById("self").innerHTML = `<div class="card person">
+      <div><h3>${esc(S.name || "Your profile")}</h3><p class="muted small">Your personality and memories. Every AI version you make speaks from this.</p></div>
+      ${grow(S)}
+      <div class="row"><a class="btn btn--brand btn--sm" href="/people/${S.id}/train">Train your story</a><a class="btn btn--ghost btn--sm" href="/people/${S.id}">Profile</a></div>
+    </div>`;
+
+    const list = document.getElementById("list");
+    const newAi = atLimit ? "" : L.length
+      ? `<a class="card person person--add" href="/create${L.length === 1 ? `?for=${L[0].id}` : ""}"><div><h3>+ New AI version</h3><p class="muted small">One short video of you.</p></div></a>`
+      : `<div class="card person person--add"><div><h3>Add a loved one first</h3><p class="muted small">Every AI version is made for someone.</p><a class="btn btn--brand btn--sm" href="/people/new?then=create" style="margin-top:10px">Add a loved one →</a></div></div>`;
+    list.innerHTML = clones.map((c) => {
       const [dot, label] = faceLabel(c);
+      const forWho = c.lovedOnes?.length ? c.lovedOnes.map((p) => p.label).join(", ") : "nobody yet";
       return `<a class="card clone" href="/talk/${c.id}">
         <img src="${c.photoUrl}" alt="">
-        <div><h3>${esc(c.name)}</h3><p class="muted small">Talks with ${esc(c.lovedOneName)}</p></div>
+        <div><h3>${esc(c.name)}</h3><p class="muted small">For ${esc(forWho)}</p></div>
         <span class="chip"><span class="dot dot--${dot}"></span>${label}</span>
       </a>`;
-    }).join("") : `<p class="muted">No AI versions yet. Create the first one.</p>`;
+    }).join("") + newAi;
   </script>
 </body>
 </html>

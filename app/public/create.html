@@ -45,6 +45,7 @@
     .faces span { display: inline-block; padding: 8px 14px; border-radius: 999px; border: 1px solid var(--line); font-weight: 600; font-size: 14px; }
     .faces input:checked + span { background: var(--grad-btn); border-color: transparent; }
     .faces input:focus-visible + span { outline: 2px solid var(--blue-2); }
+    #forWho input[type="checkbox"] { position: absolute; opacity: 0; }
   </style>
 </head>
 <body>
@@ -55,7 +56,7 @@
     </header>
 
     <ol class="steps" id="steps">
-      <li>1. Consent</li><li>2. Video</li><li>3. About you</li><li>4. Create</li>
+      <li>1. Consent</li><li>2. Video</li><li>3. Who and how</li><li>4. Create</li>
     </ol>
 
     <form id="form" novalidate>
@@ -115,20 +116,14 @@
 
       <!-- 4. About -->
       <section class="step" data-step="2" hidden>
-        <h2>Tell us about you two.</h2>
+        <h2>Who is it for, and how do you talk?</h2>
         <div class="card" style="display:grid;gap:16px">
-          <div class="grid2">
-            <label class="field"><span>Your first name</span><input name="name" placeholder="e.g. Sarah"><small class="err" data-err="name"></small></label>
-            <label class="field"><span>You are their…</span><input name="relationship" placeholder="e.g. daughter"></label>
-            <label class="field"><span>What do you call them?</span><input name="lovedOneName" placeholder="e.g. Mom"><small class="err" data-err="lovedOneName"></small></label>
-            <label class="field"><span>They are your…</span><input name="lovedOneRelationship" placeholder="e.g. mother"></label>
-          </div>
-          <label class="field"><span>How do you talk with them?</span><small>Nicknames, phrases you always say, your sense of humour.</small><textarea name="speakingStyle" placeholder="I call her 'Mama Bear'. I always end calls with 'love you to the moon'. I tease her about her terrible coffee."></textarea></label>
-          <label class="field"><span>Stories and memories you share</span><small>The more detail, the more it sounds like you.</small><textarea name="stories" style="min-height:160px" placeholder="Summers at the lake house in Michigan, Dad's blueberry pancakes, the time the canoe tipped over…"></textarea></label>
-          <div class="grid2">
-            <label class="field"><span>Things they love to talk about</span><textarea name="topics" placeholder="Her garden, the grandkids, Frank Sinatra, the Cubs"></textarea></label>
-            <label class="field"><span>Topics to avoid</span><textarea name="avoid" placeholder="Dad's passing, money, the house sale"></textarea></label>
-          </div>
+          <div class="field"><span>This AI version is for</span><small>You can add more loved ones to it later.</small>
+            <div class="faces" id="forWho"></div><small class="err" data-err="lovedOneIds"></small>
+            <a class="small" href="/people/new?then=create" style="color:var(--muted)">+ Add another loved one</a></div>
+          <label class="field"><span>Your first name</span><input name="name" placeholder="e.g. Sarah"><small class="err" data-err="name"></small></label>
+          <label class="field"><span>How do you talk with them?</span><small>Nicknames, phrases you always say, your sense of humour. Saved to your profile, so all your AI versions share it.</small><textarea name="speakingStyle" placeholder="I call her 'Mama Bear'. I always end calls with 'love you to the moon'. I tease her about her terrible coffee."></textarea></label>
+          <label class="field"><span>A few stories and memories you share</span><small>Optional. Added to your Life Story; you can keep adding with training sessions any time.</small><textarea name="stories" style="min-height:140px" placeholder="Summers at the lake house in Michigan, Dad's blueberry pancakes, the time the canoe tipped over…"></textarea></label>
           <div class="field" id="facePick" hidden>
             <span>Stand-in face while yours is being made</span>
             <small>Simli takes a few hours to build your own face. Until then, calls use this face with your real voice.</small>

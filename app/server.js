@@ -21,6 +21,8 @@ import * as anam from "./lib/anam.js";
 import * as tavus from "./lib/tavus.js";
 import { initialFaces, startFaceJobs, startTavusJob, canRetryTavus, sweepOldVideos, VIDEO_KEEP_DAYS, refreshFaces, availableFaces, pickFace, faceSummary } from "./lib/faces.js";
 import { buildSystemPrompt } from "./lib/persona.js";
+import { People, TOPICS, addEntries, cleanFields, coverage, lovedOneLabel } from "./lib/people.js";
+import { interview, learnFromCall, summarize } from "./lib/memory.js";
 import { SentenceSplitter } from "./lib/sentences.js";
 import { Usage, elevenLabsAccount, anamAccount, anthropicAccount, clearLiveCache } from "./lib/usage.js";
 import { AUTH_MODE, ADMIN_EMAILS, authMiddleware, requireAdmin, canAccess, clerkClient, getUserProfile, forgetUser, profile } from "./lib/auth.js";
@@ -47,6 +49,8 @@ const store = new Store(DATA_DIR);
 const usage = new Usage(DATA_DIR);
 const who = (clone) => ({ clone: clone?.id, owner: clone?.ownerId || null });
 await store.init();
+const people = new People(DATA_DIR);
+await people.init();
 const anthropic = new Anthropic();
 const app = express();
 app.disable("x-powered-by");
@@ -60,6 +64,8 @@ app.get("/healthz", (_req, res) => res.json({ ok: true }));
 app.use(express.json({ limit: "1mb" }));
 app.use(express.static(path.join(here, "public"), { extensions: ["html"] }));
 app.get("/talk/:id", (_req, res) => res.sendFile(path.join(here, "public", "talk.html")));
+app.get(["/people/new", "/people/:pid"], (_req, res) => res.sendFile(path.join(here, "public", "person.html")));
+app.get("/people/:pid/train", (_req, res) => res.sendFile(path.join(here, "public", "train.html")));
 app.get(["/sign-in", "/sign-up"], (_req, res) => res.sendFile(path.join(here, "public", "auth.html")));
 
 // Every /api/clones/:id route: the AI version must exist and belong to the signed-in user (or they're an admin).
@@ -69,6 +75,16 @@ app.param("id", async (req, res, next, id) => {
   const clone = await store.get(id).catch(() => null);
   if (!clone || !canAccess(req.user, clone)) return res.status(404).json({ error: "Not found" });
   req.clone = clone;
+  next();
+});
+
+// Every /api/people/:pid route: the profile must belong to the signed-in user (or they're an admin).
+const ownerOf = (user) => (user.local ? null : { id: user.id, email: user.email, name: user.name });
+const canAccessPerson = (user, p) => Boolean(user.isAdmin || (!user.local && p.ownerId === user.id));
+app.param("pid", async (req, res, next, pid) => {
+  const person = await people.get(pid).catch(() => null);
+  if (!person || !canAccessPerson(req.user, person)) return res.status(404).json({ error: "Not found" });
+  req.person = person;
   next();
 });
 
@@ -116,14 +132,15 @@ app.get("/api/me", async (req, res) => {
 // The signed-in user's own AI versions. (With the shared password there are no accounts, so it's all of them.)
 const isMine = (user, c) => (user.local ? true : c.ownerId === user.id);
 app.get("/api/clones", async (req, res) => {
-  res.json((await store.list()).filter((c) => isMine(req.user, c)).map(publicClone));
+  const list = (await store.list()).filter((c) => isMine(req.user, c));
+  res.json(await Promise.all(list.map((c) => withPeople(publicClone(c), c))));
 });
 
 app.get("/api/clones/:id", async (req, res) => {
   let clone = await store.get(req.params.id);
   if (!clone) return res.status(404).json({ error: "Not found" });
   clone = await refreshAll(clone);
-  res.json(publicClone(clone));
+  res.json(await withPeople(publicClone(clone), clone));
 });
 
 app.get("/api/clones/:id/photo", async (req, res) => {
@@ -146,8 +163,12 @@ app.post(
       const errors = {};
       if (b.consent !== "yes") errors.consent = "Consent is required.";
       if (!b.consentName || b.consentName.trim().length < 2) errors.consentName = "Type your full name to confirm consent.";
+      // Who it's for: one or more of the user's loved-one profiles (made first, at /people/new).
+      const owner = ownerOf(req.user);
+      const ownedLovedOnes = await people.lovedOnesFor(owner?.id || null);
+      const lovedOneIds = [].concat(b.lovedOneIds || []).flatMap((x) => String(x).split(",")).filter((x) => ownedLovedOnes.some((p) => p.id === x));
       if (!b.name || b.name.trim().length < 1) errors.name = "Name is required.";
-      if (!b.lovedOneName || b.lovedOneName.trim().length < 1) errors.lovedOneName = "Who will they be talking to?";
+      if (!lovedOneIds.length) errors.lovedOneIds = "Choose who this AI version is for.";
       if (!photo) errors.photo = "A photo is required.";
       if (!voice) errors.voice = "A voice recording is required.";
       if (Object.keys(errors).length) return res.status(400).json({ error: "Please fix the highlighted fields.", fields: errors });
@@ -160,6 +181,8 @@ app.post(
 
       const id = crypto.randomUUID();
       const name = b.name.trim();
+      const firstLovedOne = ownedLovedOnes.find((p) => p.id === lovedOneIds[0]);
+      b.lovedOneName = lovedOneLabel(firstLovedOne);
 
       // Voice clone (seconds). Everything else waits on this, so a bad recording fails fast.
       const { voice_id } = await eleven.createVoiceClone({
@@ -192,19 +215,25 @@ app.post(
         }
       }
 
+      // Personality lives on the user's own profile, shared by all their AI versions.
+      const self = await people.selfFor(owner, { name });
+      await people.patch(self.id, (p) => {
+        p.name = name;
+        if (b.speakingStyle?.trim()) p.speakingStyle = b.speakingStyle.trim();
+        if (b.stories?.trim()) addEntries(p, [{ text: b.stories, topic: "shared" }], "onboarding");
+      });
       const clone = {
         id,
+        selfId: self.id,
+        lovedOneIds,
         ownerId: req.user.local ? null : req.user.id,
         ownerEmail: req.user.local ? null : req.user.email,
         ownerName: req.user.local ? null : req.user.name,
         name,
-        relationship: (b.relationship || "").trim(),
-        lovedOneName: b.lovedOneName.trim(),
-        lovedOneRelationship: (b.lovedOneRelationship || "").trim(),
-        speakingStyle: (b.speakingStyle || "").trim(),
-        stories: (b.stories || "").trim(),
-        topics: (b.topics || "").trim(),
-        avoid: (b.avoid || "").trim(),
+        // Copies for older pages and the admin list; calls read the profiles.
+        relationship: firstLovedOne.youAre || "",
+        lovedOneName: b.lovedOneName,
+        lovedOneRelationship: firstLovedOne.relationship || "",
         standInFaceId: simli.STAND_IN_FACES.some((f) => f.id === b.standInFaceId) ? b.standInFaceId : simli.STAND_IN_FACES[0].id,
         voiceId: voice_id,
         face,
@@ -371,7 +400,7 @@ app.post("/api/clones/:id/session/ping", (req, res) => {
 app.post("/api/clones/:id/greet", async (req, res) => {
   const clone = await store.get(req.params.id);
   if (!clone) return res.status(404).json({ error: "Not found" });
-  await respond(res, clone, [], null, req, tavusTarget(req.body?.tavusConversationId, clone.id));
+  await respond(res, clone, [], null, req, tavusTarget(req.body?.tavusConversationId, clone.id), await callPeople(clone, req.body?.lovedOneId));
 });
 
 // One conversational turn: audio in, transcript + reply text + 16 kHz PCM audio out (NDJSON stream).
@@ -385,14 +414,22 @@ app.post("/api/clones/:id/turn", upload.single("audio"), async (req, res) => {
   } catch {
     history = [];
   }
-  await respond(res, clone, sanitizeHistory(history), req.file, req, tavusTarget(req.body?.tavusConversationId, clone.id));
+  await respond(res, clone, sanitizeHistory(history), req.file, req, tavusTarget(req.body?.tavusConversationId, clone.id), await callPeople(clone, req.body?.lovedOneId));
 });
 
 function tavusTarget(conversationId, cloneId) {
   return conversationId && activeConversations.get(conversationId) === cloneId ? conversationId : null;
 }
 
-async function respond(res, clone, history, audioFile, req, tavusConversationId = null) {
+// The two profiles a call needs: the family member's own (personality) and the loved one being called.
+async function callPeople(clone, lovedOneId) {
+  const ids = clone.lovedOneIds || [];
+  const pick = ids.includes(lovedOneId) ? lovedOneId : ids[0];
+  const [self, lovedOne] = await Promise.all([clone.selfId ? people.get(clone.selfId) : null, pick ? people.get(pick) : null]);
+  return { self, lovedOne };
+}
+
+async function respond(res, clone, history, audioFile, req, tavusConversationId = null, { self = null, lovedOne = null } = {}) {
   res.status(200);
   res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
   res.setHeader("Cache-Control", "no-store");
@@ -448,7 +485,7 @@ async function respond(res, clone, history, audioFile, req, tavusConversationId 
         betas: ["server-side-fallback-2026-07-01"],
         fallbacks: "default",
         output_config: { effort: "low" },
-        system: [{ type: "text", text: buildSystemPrompt(clone), cache_control: { type: "ephemeral" } }],
+        system: [{ type: "text", text: buildSystemPrompt(clone, self, lovedOne), cache_control: { type: "ephemeral" } }],
         messages,
       },
       { signal: abort.signal },
@@ -464,7 +501,7 @@ async function respond(res, clone, history, audioFile, req, tavusConversationId 
     const final = await stream.finalMessage();
     usage.claude(final, who(clone), audioFile ? "turn" : "greet");
     if (final.stop_reason === "refusal") {
-      const fallbackLine = `I'm sorry, ${clone.lovedOneName}, let's talk about something else.`;
+      const fallbackLine = `I'm sorry, ${lovedOne ? lovedOneLabel(lovedOne) : clone.lovedOneName}, let's talk about something else.`;
       reply = fallbackLine;
       send({ type: "text", reset: true, delta: fallbackLine });
       audioQueue.say(fallbackLine);
@@ -506,6 +543,262 @@ async function transcribeTurn(audioFile, signal) {
     }
   }
 }
+
+// ---------- People: your profile, your loved ones, and their Life Stories ----------
+
+// A user's own profile plus their loved ones, each with the AI versions linked to them.
+app.get("/api/people", async (req, res) => {
+  const owner = ownerOf(req.user);
+  const [self, lovedOnes, clones] = await Promise.all([people.selfFor(owner), people.lovedOnesFor(owner?.id || null), store.list()]);
+  const mine = clones.filter((c) => isMine(req.user, c));
+  res.json({
+    self: personSummary(self, mine),
+    lovedOnes: lovedOnes.map((p) => personSummary(p, mine)),
+    topics: TOPICS,
+  });
+});
+
+function personSummary(p, clones = []) {
+  const linked = p.kind === "self" ? clones.filter((c) => c.selfId === p.id) : clones.filter((c) => (c.lovedOneIds || []).includes(p.id));
+  const { story, ...rest } = p;
+  return {
+    ...rest,
+    label: p.kind === "lovedOne" ? lovedOneLabel(p) : p.name || "You",
+    entries: story.length,
+    coverage: coverage(p),
+    aiVersions: linked.map((c) => ({ id: c.id, name: c.name, photoUrl: `/api/clones/${c.id}/photo` })),
+  };
+}
+
+// New loved-one profile. Body: { callName, name?, relationship, youAre?, setting?, loves?, avoid?, notes? }
+app.post("/api/people", async (req, res) => {
+  const f = cleanFields("lovedOne", req.body || {});
+  const fields = {};
+  if (!f.callName) fields.callName = "What do you call them?";
+  if (!f.relationship) fields.relationship = "How are they related to you?";
+  if (Object.keys(fields).length) return res.status(400).json({ error: "Please fill in the highlighted fields.", fields });
+  const p = await people.create("lovedOne", ownerOf(req.user), f);
+  res.status(201).json(personSummary(p));
+});
+
+// One profile with its whole Life Story.
+app.get("/api/people/:pid", async (req, res) => {
+  const p = req.person;
+  const clones = (await store.list()).filter((c) => (p.ownerId ? c.ownerId === p.ownerId : isMine(req.user, c)));
+  res.json({ ...personSummary(p, clones), story: p.story, topics: TOPICS[p.kind] });
+});
+
+app.patch("/api/people/:pid", async (req, res) => {
+  const f = cleanFields(req.person.kind, req.body || {});
+  if (req.person.kind === "lovedOne" && (f.callName === "" || f.relationship === "")) return res.status(400).json({ error: "What you call them and how they're related can't be empty." });
+  const p = await people.patch(req.person.id, (x) => Object.assign(x, f));
+  res.json(personSummary(p));
+});
+
+// Deleting a loved one unlinks them from AI versions; your own profile can't be deleted here.
+app.delete("/api/people/:pid", async (req, res) => {
+  if (req.person.kind !== "lovedOne") return res.status(400).json({ error: "Your own profile can't be deleted." });
+  await deletePerson(req.person);
+  res.json({ ok: true });
+});
+
+async function deletePerson(p) {
+  for (const c of await store.list())
+    if ((c.lovedOneIds || []).includes(p.id))
+      await store.patch(c.id, (x) => {
+        x.lovedOneIds = x.lovedOneIds.filter((id) => id !== p.id);
+      });
+  await people.remove(p.id);
+}
+
+// Life Story entries: add, edit, delete by hand.
+app.post("/api/people/:pid/story", async (req, res) => {
+  let added = [];
+  await people.patch(req.person.id, (p) => {
+    added = addEntries(p, [{ text: req.body?.text, topic: req.body?.topic }], "manual");
+  });
+  if (!added.length) return res.status(400).json({ error: "Write something to add (or it's already there)." });
+  res.status(201).json(added[0]);
+});
+app.patch("/api/people/:pid/story/:entryId", async (req, res) => {
+  let entry = null;
+  await people.patch(req.person.id, (p) => {
+    entry = p.story.find((e) => e.id === req.params.entryId);
+    if (!entry) return;
+    if (typeof req.body?.text === "string" && req.body.text.trim()) entry.text = req.body.text.trim().slice(0, 6000);
+    if (TOPICS[p.kind].some(([id]) => id === req.body?.topic)) entry.topic = req.body.topic;
+    entry.editedAt = new Date().toISOString();
+  });
+  if (!entry) return res.status(404).json({ error: "Entry not found." });
+  res.json(entry);
+});
+app.delete("/api/people/:pid/story/:entryId", async (req, res) => {
+  await people.patch(req.person.id, (p) => {
+    p.story = p.story.filter((e) => e.id !== req.params.entryId);
+  });
+  res.json({ ok: true });
+});
+
+// Training session, one step at a time. Body: { history: [{role, content}], focus? }.
+// Files the latest answer into the Life Story and returns the interviewer's next question.
+app.post("/api/people/:pid/training", async (req, res) => {
+  if (!config.hasAnthropic) return res.status(503).json({ error: "ANTHROPIC_API_KEY is not set on the server." });
+  const person = req.person;
+  const self = person.kind === "self" ? person : await people.selfFor(person.ownerId ? { id: person.ownerId } : null, { create: false });
+  const history = Array.isArray(req.body?.history) ? req.body.history : [];
+  const focus = TOPICS[person.kind].some(([id]) => id === req.body?.focus) ? req.body.focus : null;
+  try {
+    const { data, message } = await interview(anthropic, { model: MODEL, person, self, history, focus });
+    usage.claude(message, { owner: person.ownerId }, "training");
+    let added = [];
+    const updated = await people.patch(person.id, (p) => {
+      added = addEntries(p, data.facts, "training");
+    });
+    res.json({ reply: data.reply, added, entries: updated.story.length, coverage: coverage(updated) });
+  } catch (err) {
+    console.error("training step failed", err);
+    res.status(502).json({ error: friendlyError(err) });
+  }
+});
+
+// End of a training session: rewrite the summary so calls get a compact, up-to-date Life Story.
+app.post("/api/people/:pid/training/finish", async (req, res) => {
+  res.json({ ok: true });
+  refreshSummary(req.person.id).catch((err) => console.warn("summary failed", err.message));
+});
+
+async function refreshSummary(personId) {
+  const person = await people.get(personId);
+  if (!person || !person.story.length || !config.hasAnthropic) return;
+  const self = person.kind === "self" ? person : await people.selfFor(person.ownerId ? { id: person.ownerId } : null, { create: false });
+  const startedAt = new Date().toISOString();
+  const { text, message } = await summarize(anthropic, { model: MODEL, person, self });
+  usage.claude(message, { owner: person.ownerId }, "summary");
+  if (text)
+    await people.patch(personId, (p) => {
+      p.summary = text;
+      p.summaryAt = startedAt;
+    });
+}
+
+// Voice answers in training sessions: browser audio in, text out (ElevenLabs Scribe).
+app.post("/api/transcribe", upload.single("audio"), async (req, res) => {
+  if (!req.file) return res.status(400).json({ error: "No audio" });
+  if (!config.hasEleven) return res.status(503).json({ error: "ELEVENLABS_API_KEY is not set on the server." });
+  try {
+    const text = await eleven.transcribe({ audio: req.file.buffer, filename: req.file.originalname || "answer.webm", mimetype: req.file.mimetype });
+    const seconds = Math.min(600, Math.max(0, Number(req.body?.seconds) || 0));
+    usage.record("elevenlabs", "stt", seconds, { owner: req.user.local ? null : req.user.id });
+    res.json({ text: text.trim() });
+  } catch (err) {
+    res.status(502).json({ error: friendlyError(err) });
+  }
+});
+
+// Which loved ones an AI version is for. Body: { lovedOneIds: [...] } (the AI version owner's loved ones).
+app.post("/api/clones/:id/links", async (req, res) => {
+  const owned = await people.lovedOnesFor(req.clone.ownerId || null);
+  const ids = [].concat(req.body?.lovedOneIds || []).filter((id) => owned.some((p) => p.id === id));
+  const c = await store.patch(req.clone.id, (x) => {
+    x.lovedOneIds = ids;
+    const first = owned.find((p) => p.id === ids[0]);
+    if (first) {
+      x.lovedOneName = lovedOneLabel(first);
+      x.lovedOneRelationship = first.relationship || "";
+      x.relationship = first.youAre || "";
+    }
+  });
+  res.json(await withPeople(publicClone(c), c));
+});
+
+// After a call: file what the loved one shared into their Life Story (in the background).
+// Body: { lovedOneId, transcript: [{ role: "user"|"assistant", content }] }
+app.post("/api/clones/:id/calls", async (req, res) => {
+  res.status(202).json({ ok: true });
+  const { self, lovedOne } = await callPeople(req.clone, req.body?.lovedOneId);
+  const transcript = Array.isArray(req.body?.transcript) ? req.body.transcript : [];
+  if (!lovedOne || !config.hasAnthropic || transcript.filter((m) => m?.role === "user").length < 2) return;
+  try {
+    const { data, message } = await learnFromCall(anthropic, { model: MODEL, lovedOne, self, transcript });
+    if (message) usage.claude(message, who(req.clone), "memory");
+    let added = [];
+    const p = await people.patch(lovedOne.id, (x) => {
+      added = addEntries(x, (data.facts || []).map((f) => ({ ...f, topic: f.topic === "other" ? "calls" : f.topic })), "call");
+    });
+    if (added.length) console.log(`call ${req.clone.id}: filed ${added.length} new entries for ${lovedOneLabel(lovedOne)}`);
+    // Keep prompts compact: fold new entries into the summary once enough have piled up.
+    if (p && p.story.filter((e) => !p.summaryAt || e.at > p.summaryAt).length >= 25) await refreshSummary(p.id);
+  } catch (err) {
+    console.warn("learning from call failed", err.message);
+  }
+});
+
+// Adds the profiles an AI version belongs to: whose personality, and which loved ones it's for.
+async function withPeople(pub, clone) {
+  const ids = clone.lovedOneIds || [];
+  const loved = (await Promise.all(ids.map((id) => people.get(id)))).filter(Boolean);
+  return { ...pub, selfId: clone.selfId || null, lovedOnes: loved.map((p) => ({ id: p.id, label: lovedOneLabel(p), relationship: p.relationship || "" })) };
+}
+
+// When an admin gives an AI version to a user, its profiles go with it. If the user already has their
+// own profile, the AI version's profile is merged into it.
+async function moveProfiles(clone, owner) {
+  let selfId = clone.selfId;
+  const self = selfId ? await people.get(selfId) : null;
+  if (self && self.ownerId !== owner.id) {
+    const target = await people.selfFor(owner, { create: false });
+    if (target) {
+      await people.patch(target.id, (t) => {
+        if (!t.speakingStyle && self.speakingStyle) t.speakingStyle = self.speakingStyle;
+        if (!t.name && self.name) t.name = self.name;
+        const known = new Set(t.story.map((e) => e.text));
+        for (const e of self.story) if (!known.has(e.text)) t.story.push(e);
+      });
+      selfId = target.id;
+      const stillUsed = (await store.list()).some((c) => c.id !== clone.id && c.selfId === self.id);
+      if (!stillUsed) await people.remove(self.id);
+    } else {
+      await people.patch(self.id, (p) => {
+        p.ownerId = owner.id;
+        p.ownerEmail = owner.email || null;
+      });
+    }
+  }
+  for (const id of clone.lovedOneIds || [])
+    await people.patch(id, (p) => {
+      p.ownerId = owner.id;
+      p.ownerEmail = owner.email || null;
+    });
+  return store.patch(clone.id, (x) => {
+    x.selfId = selfId;
+  });
+}
+
+// AI versions made before profiles existed: give each its owner's profile and a loved-one profile
+// built from what was typed in the old wizard. Runs once per AI version, at startup.
+async function migrateToProfiles() {
+  for (const c of await store.list()) {
+    if (c.selfId) continue;
+    const owner = c.ownerId ? { id: c.ownerId, email: c.ownerEmail, name: c.ownerName } : null;
+    const self = await people.selfFor(owner, { name: c.name });
+    await people.patch(self.id, (p) => {
+      if (!p.name) p.name = c.name;
+      if (!p.speakingStyle && c.speakingStyle) p.speakingStyle = c.speakingStyle;
+      if (c.stories) addEntries(p, [{ text: c.stories, topic: "shared" }], "onboarding");
+    });
+    const label = (c.lovedOneName || "").trim();
+    let loved = label ? (await people.lovedOnesFor(owner?.id || null)).find((p) => lovedOneLabel(p).toLowerCase() === label.toLowerCase()) : null;
+    if (!loved && label)
+      loved = await people.create("lovedOne", owner, { callName: label, relationship: c.lovedOneRelationship || "", youAre: c.relationship || "", loves: c.topics || "", avoid: c.avoid || "" });
+    await store.patch(c.id, (x) => {
+      x.selfId = self.id;
+      x.lovedOneIds = loved ? [loved.id] : [];
+    });
+    console.log(`Profiles: set up for AI version ${c.id.slice(0, 8)} (${c.name} → ${label || "no loved one"})`);
+  }
+}
+await migrateToProfiles();
+
 
 // ---------- Admin dashboard API (ADMIN_EMAILS only) ----------
 app.use("/api/admin", requireAdmin);
@@ -623,11 +916,12 @@ app.post("/api/admin/clones/:id/owner", async (req, res) => {
       return res.status(400).json({ error: "That user doesn't exist." });
     }
   }
-  const c = await store.patch(req.clone.id, (x) => {
+  let c = await store.patch(req.clone.id, (x) => {
     x.ownerId = owner?.id || null;
     x.ownerEmail = owner?.email || null;
     x.ownerName = owner?.name || null;
   });
+  if (owner) c = await moveProfiles(c, owner);
   res.json(adminClone(c, owner));
 });
 
@@ -668,6 +962,14 @@ app.delete("/api/admin/users/:userId", async (req, res) => {
     else
       await store.patch(c.id, (x) => {
         x.ownerId = null;
+      });
+  }
+  for (const p of await people.list((x) => x.ownerId === req.params.userId)) {
+    if (req.query.assets === "delete") await deletePerson(p);
+    else
+      await people.patch(p.id, (x) => {
+        x.ownerId = null;
+        x.ownerEmail = null;
       });
   }
   await clerkClient.users.deleteUser(req.params.userId);
@@ -718,7 +1020,7 @@ app.get("/api/clones/:id/selftest", async (req, res) => {
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
       output_config: { effort: "low" },
-      system: [{ type: "text", text: buildSystemPrompt(clone), cache_control: { type: "ephemeral" } }],
+      system: [{ type: "text", text: (({ self, lovedOne }) => buildSystemPrompt(clone, self, lovedOne))(await callPeople(clone)), cache_control: { type: "ephemeral" } }],
       messages: [{ role: "user", content: "Hi, it's me. How are you today?" }],
     }).finalMessage();
     usage.claude(msg, who(clone), "selftest");

@@ -81,6 +81,19 @@ from `localhost`. Set `PUBLIC_URL` to a public tunnel URL if you want to test th
 - AI versions made before sign-in existed have **no owner**. Only admins see them until one is assigned in `/admin`.
 - Without the Clerk keys the demo falls back to the shared `DEMO_PASSWORD` browser prompt (everyone is an admin).
 
+## Profiles and Life Stories
+
+Each user has their own profile ("You") and one profile per loved one. An AI version is made **for** one or more
+loved ones (the create wizard asks you to add one first) and takes its personality from your profile, so it's the same
+across all your AI versions. Both kinds of profile have a **Life Story** that keeps growing:
+
+- **Training sessions** (`/people/<id>/train`): Claude asks one question at a time, aimed at topics with little in
+  them (or a topic you pick), and files each answer as short entries. Answer by typing or speaking.
+- **Calls:** when a call ends, what the loved one shared is filed in their Life Story as "from a call".
+- **By hand:** add, edit and delete entries on the profile page.
+
+Calls get both Life Stories in the prompt: the summary (rewritten after each training session) plus newer entries.
+
 ## Spending (admin)
 
 `/admin` → **Spending** shows what each AI service is costing:
@@ -137,6 +150,15 @@ from `localhost`. Set `PUBLIC_URL` to a public tunnel URL if you want to test th
 | `GET /api/clones/:id/selftest` | Plain-text check of voice → speech-to-text → Claude for this AI version |
 | `POST /api/clones/:id/faces/tavus/retry` | Retry a failed HD face (optional multipart `video` if the kept one is gone) |
 | `GET /api/admin/overview` | Admin: users, all AI versions with their assets, totals |
+| `GET /api/people` | Your own profile (made on first use) and your loved ones, each with Life Story size, topic coverage and linked AI versions |
+| `POST /api/people` | New loved one. JSON `{ callName, relationship, name?, youAre?, setting?, loves?, avoid?, notes? }` |
+| `GET / PATCH / DELETE /api/people/:pid` | One profile with its whole Life Story / edit its details / delete a loved one (unlinks it from AI versions) |
+| `POST /api/people/:pid/story`, `PATCH / DELETE /api/people/:pid/story/:entryId` | Add, edit or delete a Life Story entry by hand |
+| `POST /api/people/:pid/training` | One step of a training session. JSON `{ history, focus? }` → `{ reply, added, entries, coverage }` |
+| `POST /api/people/:pid/training/finish` | Rewrites the profile's summary from all its entries |
+| `POST /api/transcribe` | Multipart `audio` (+ `seconds`): a spoken training answer as text |
+| `POST /api/clones/:id/links` | JSON `{ lovedOneIds }`: which loved ones an AI version is for |
+| `POST /api/clones/:id/calls` | JSON `{ lovedOneId, transcript }` after a call: files new things the loved one shared |
 | `GET /api/admin/spend` | Admin: metered spend per provider (today / 7 days / month, 30-day series, by AI version, by user) and live account status (ElevenLabs credits, Anam minutes, Anthropic bill with `ANTHROPIC_ADMIN_KEY`) |
 | `PUT /api/admin/spend/rates` | Admin: JSON `{ provider: { rate: number } }` sets the per-unit rates used to price metered usage |
 | `POST /api/clones/:id/session/ping`, `/session/end` | Call page heartbeat / end, JSON `{ meterId }`: meters face minutes for the Spending view |
