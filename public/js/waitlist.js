@@ -5,7 +5,9 @@
  * It sends one request at the end to this site's own POST /api/waitlist (waitlist.mjs saves it to the database):
  *   { name, email, careName, careAge, help (a-little|some|a-lot), website (honeypot), openedAt, source, attribution }
  * `source` is the button that opened the form; `attribution` holds the visit's utm_* tags, referrer and landing page.
- * Expects { success: true } on success, or { success: false, error?, fields?: { [name]: message } }.
+ * Expects { success: true, id, member } on success, or { success: false, error?, fields?: { [name]: message } }.
+ * Then, if the paid beta is open (/api/site), it offers paying the first month to lock in the beta price
+ * (POST /api/beta/checkout → Stripe). Saying no keeps them on the free waitlist.
  */
 (function () {
   "use strict";
@@ -28,6 +30,11 @@
   var stepper = modalEl.querySelector("[data-stepper]");
   var progress = modalEl.querySelector("[data-progress]");
   var careNameOut = modalEl.querySelector("[data-care-name]");
+  var offer = modalEl.querySelector("[data-offer]");
+  var offerPay = modalEl.querySelector("[data-offer-pay]");
+  var offerError = modalEl.querySelector("[data-offer-error]");
+  var shareBox = modalEl.querySelector("[data-success-share]");
+  var lastSignup = null;
   var step2Title = modalEl.querySelector("[data-step2-title]");
   var endpoint = cfg.waitlistEndpoint || form.dataset.waitlistEndpoint;
   var STORAGE_KEY = "togethermore_waitlist_submitted"; // same key as the current site
@@ -180,6 +187,8 @@
     clearErrors();
     body.hidden = false;
     success.hidden = true;
+    if (offer) offer.hidden = true;
+    if (shareBox) shareBox.hidden = false;
     setLoading(false);
     if (careNameOut) careNameOut.textContent = "their";
     showStep(1, { focus: false });
@@ -274,6 +283,7 @@
           return;
         }
         ok = true;
+        lastSignup = { id: r.json.id || "", email: data.email, name: data.name };
         savePrior(data.email);
         if (successEmail) successEmail.textContent = data.email;
         var you = firstName(data.name);
@@ -282,6 +292,7 @@
         success.hidden = false;
         if (successTitle) successTitle.focus({ preventScroll: true });
         track("waitlist_submit", { source: source, help: data.help });
+        if (!r.json.member) maybeOffer();
       })
       .catch(function () {
         if (submitError) submitError.textContent = "Network error. Please check your connection and try again.";
@@ -291,6 +302,48 @@
         submitBtn.classList.remove("is-loading");
         setTimeout(function () { setLoading(false); }, 1500);
       });
+  });
+
+  /* ---------- Beta offer: pay the first month to lock in the price, or stay on the free waitlist ---------- */
+  function maybeOffer() {
+    if (!offer || !window.tmSite) return;
+    window.tmSite.then(function (site) {
+      if (!site || !site.betaOpen || success.hidden) return;
+      offer.hidden = false;
+      if (shareBox) shareBox.hidden = true;
+      if (offerError) offerError.textContent = "";
+      track("beta_offer", { source: source });
+    });
+  }
+  if (offerPay) offerPay.addEventListener("click", function () {
+    if (!lastSignup || offerPay.disabled) return;
+    offerPay.disabled = true;
+    offerPay.classList.add("is-loading");
+    if (offerError) offerError.textContent = "";
+    track("beta_checkout", { source: source });
+    fetch("/api/beta/checkout", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: lastSignup.email, name: lastSignup.name, waitlistId: lastSignup.id, source: source }),
+    })
+      .then(function (res) { return res.json().catch(function () { return {}; }).then(function (j) { return { ok: res.ok, json: j }; }); })
+      .then(function (r) {
+        if (r.ok && r.json.url) { location.href = r.json.url; return; }
+        if (offerError) offerError.textContent = r.json.error || "Something went wrong. Please try again.";
+        offerPay.disabled = false;
+        offerPay.classList.remove("is-loading");
+      })
+      .catch(function () {
+        if (offerError) offerError.textContent = "Network error. Please check your connection and try again.";
+        offerPay.disabled = false;
+        offerPay.classList.remove("is-loading");
+      });
+  });
+  var offerSkip = modalEl.querySelector("[data-offer-skip]");
+  if (offerSkip) offerSkip.addEventListener("click", function () {
+    offer.hidden = true;
+    if (shareBox) shareBox.hidden = false;
+    track("beta_skip", { source: source });
   });
 
   // Keep step 2's heading in sync if they go back and change the name.

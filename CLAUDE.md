@@ -15,7 +15,7 @@ Current goal: sign up the **first 1,000 families** (the "Founding 1,000" waitlis
 
 | Folder | What it is | Stack | Railway service |
 | --- | --- | --- | --- |
-| `/` (repo root, files in `public/`) | **Marketing + waitlist site**: the sales pitch for the Founding 1,000 | Static HTML/CSS/JS, served by `start.mjs` (Node), which also saves signups to Postgres. No build step | Root Directory `/` |
+| `/` (repo root, files in `public/`) | **Marketing + waitlist site**: the sales pitch for the Founding 1,000, the paid beta (Stripe), accounts (Clerk) and `/admin` | Static landing page served by an Express server (`start.mjs` + `server/`); account pages bundled from `client/` by esbuild | Root Directory `/` |
 | `app/` | **Clone demo**: record a video, then have a live video call with the AI version | Node 20+, Express 5, ES modules; browser bundle built with esbuild | Root Directory `/app` |
 
 Both deploy from the **`main`** branch of GitHub `ntyson/togethermore`, as two services in the Railway project
@@ -34,19 +34,27 @@ integration. There is no Railway CLI or token in our dev sessions, so deploys on
 
 ```
 /                         marketing site (see README.md)
-├── package.json          dependencies (serve-handler, pg)
-├── start.mjs             site server: serves public/ on $PORT, POST /api/waitlist, GET /api/waitlist/count
-├── waitlist.mjs          checks signups, saves them to the Postgres `waitlist` table, forwards to the old waitlist API
-├── railway.json          start command + health check "/"
+├── package.json          dependencies (express, serve-handler, pg, stripe, @clerk/*, esbuild); `npm run build` bundles client/
+├── start.mjs             site server (Express): /api/waitlist, /api/site, /api/beta/*, /api/stripe/webhook, /api/admin/*, then public/
+├── railway.json          build (npm run build) + start command + health check "/"
+├── server/
+│   ├── db.mjs            Postgres pool (same DATABASE_URL as the demo); site tables `waitlist`, `beta_members`, plus `settings` key 'site'
+│   ├── waitlist.mjs      checks signups, saves them to `waitlist`, forwards to the old waitlist API; live signup count
+│   ├── settings.mjs      admin-editable prices and page settings, and the price wording ("$499 today, then …")
+│   ├── billing.mjs       Stripe: beta checkout, webhook, welcome confirmation, linking a payment to a Clerk user, billing portal
+│   ├── auth.mjs          Clerk on the server (same app as the demo), ADMIN_EMAILS
+│   └── admin.mjs         /api/admin: settings, summary, waitlist and members (JSON or CSV)
+├── client/               browser code for /welcome, /admin, /sign-in (bundled into public/build/, not in git)
 ├── public/
 │   ├── index.html        landing page: hero (tagline + live signup count), the problem (sourced figures), the answer,
-│   │                     how it works, trust, Founding 1,000, FAQ, CTA
+│   │                     how it works, trust, Founding 1,000 (beta price when open), FAQ, CTA; the form ends with the beta offer
+│   ├── welcome.html, admin.html, auth.html   account pages (/welcome after paying, /admin, /sign-in and /sign-up)
 │   ├── terms.html, privacy.html   legal text (copied word for word from the original site; don't rewrite)
 │   ├── css/styles.css
 │   ├── js/config.js      ← editable settings: waitlist endpoint, founding counter (spotsClaimed), share text
-│   ├── js/main.js        nav, reveals, founding counter, modal helper, share links, analytics events (with CTA source)
-│   ├── js/waitlist.js    two-step waitlist form (who it's for, then you) → POST /api/waitlist, with CTA source + utm tags
-│   └── images/, videos/, serve.json (/ → index.html, no directory listings, headers)
+│   ├── js/main.js        nav, reveals, live count + beta prices from /api/site, modal helper, share links, analytics events
+│   ├── js/waitlist.js    two-step waitlist form (who it's for, then you) → POST /api/waitlist, then the beta offer → Stripe
+│   └── images/, videos/, serve.json (page addresses, no directory listings, headers)
 └── app/                  clone demo (see app/README.md for full detail)
     ├── server.js         Express: API, video upload, face sessions, streaming turns (NDJSON)
     ├── railway.json      build bundle → start; health check /healthz
@@ -107,10 +115,10 @@ integration. There is no Railway CLI or token in our dev sessions, so deploys on
 | Service | Variables |
 | --- | --- |
 | Demo (`/app`) | `ANTHROPIC_API_KEY`, `ELEVENLABS_API_KEY`, `ANAM_API_KEY`, `TAVUS_API_KEY`, `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `ADMIN_EMAILS`, `DATABASE_URL=${{Postgres.DATABASE_URL}}` (optional: `DATA_DIR=/data`, `MAX_AI_VERSIONS_PER_USER`, `DEMO_PASSWORD` (used only without Clerk), `SIMLI_API_KEY`, `PUBLIC_URL`, `CLAUDE_MODEL`, `ANAM_AVATAR_MODEL`, `ANTHROPIC_ADMIN_KEY` (an Admin API key, only so /admin → Spending can show the real Anthropic bill)) |
-| Site (`/`) | `DATABASE_URL` (reference to the Railway Postgres: `${{Postgres.DATABASE_URL}}`) (optional: `WAITLIST_FORWARD_URL`, `off` to stop forwarding to the old waitlist API) |
+| Site (`/`) | `DATABASE_URL=${{Postgres.DATABASE_URL}}` (the same database as the demo), `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `ADMIN_EMAILS` (same values as the demo), `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` (optional: `PUBLIC_SITE_URL`, `APP_URL`, `WAITLIST_FORWARD_URL`, `off` to stop forwarding to the old waitlist API) |
 
-**Data lives in Postgres** (one Postgres service in the Railway project, shared: the site writes the `waitlist` table,
-the demo the tables below; both get `DATABASE_URL` as a reference variable). Tables: `clones`, `people` (JSON documents in a `data` column, plus `owner_id` etc. for queries), `photos`,
+**Data lives in Postgres** (one Postgres service in the Railway project, shared: the site writes the `waitlist` and
+`beta_members` tables and `settings` key `site`, the demo the tables below; both get `DATABASE_URL` as a reference variable). Tables: `clones`, `people` (JSON documents in a `data` column, plus `owner_id` etc. for queries), `photos`,
 `videos` + `video_chunks` (training videos, kept 7 days), `usage_events`, `settings` (spend rates, import marker).
 On first start with Postgres, the old files in `DATA_DIR` were imported once (`lib/import-files.js`) and left on the
 volume as a backup. Uploads still land briefly in `DATA_DIR/uploads` before being copied into Postgres, so the volume
@@ -128,7 +136,9 @@ when it stops the old container on each deploy. Through npm, that showed up as a
 | Anam | Quick face (audio passthrough) | https://anam.ai/docs (index: `/docs/llms.txt`) |
 | Tavus | HD face (echo mode) | https://docs.tavus.io (index: `/llms.txt`, API: `/openapi.yaml`) |
 | Simli | Legacy face | https://docs.simli.com |
-| Postgres (Railway) | Site sign-ups: the `waitlist` table | See README.md → Waitlist database |
+| Postgres (Railway) | Site sign-ups (`waitlist`) and paid beta members (`beta_members`) | See README.md → Waitlist database |
+| Stripe | Paid beta: first month at checkout, then a monthly subscription with the price locked by a coupon | README.md → Paid beta, accounts and admin. Stripe's hosts aren't on the dev network allowlist: test with a fake (`STRIPE_API_BASE`) |
+| Clerk | Sign-in on both the site and the demo (one Clerk app, so one user id across both) | https://clerk.com/docs |
 | Old waitlist API | Every sign-up is also forwarded to it, server-side | `POST https://api.iankoncevich.com/api/waitlist/submit-lead.php` (see README.md) |
 
 ## Working rules
@@ -163,6 +173,14 @@ when it stops the old container on each deploy. Through npm, that showed up as a
 ## Status / open items (update this as things change)
 
 - The marketing site is live on Railway from `main`.
+- **Paid beta, site accounts and site `/admin`** are built and tested with fakes (fake Stripe API, fake Clerk tokens,
+  local Postgres, headless Chromium), not yet with real Stripe or Clerk. Prices live in `/admin` (defaults: $999/mo
+  regular, $499 first month, $499/mo locked for 12 months; `lockMonths` 0 = for life). The user said both "locked in for
+  life" and "$499 lasts one year", then confirmed one year, so 12 is the default. Price changes apply to new members
+  only. Needs the site variables above, a Stripe webhook to `/api/stripe/webhook` and Stripe's customer portal turned on
+  (README.md). The demo doesn't read `beta_members` yet (link by `user_id` = the Clerk user id = `owner_id`).
+- Gradient text (`background-clip: text`) only paints inside its box: italic accents need the padding + negative margin in
+  `h1 em, h2 em`, or their tails and slant get clipped.
 - **Signups are saved to Postgres once the site service has `DATABASE_URL`.** That needs a PostgreSQL database added in the
   Railway project (README.md → Waitlist database). Until then, signups only go to the old waitlist API, as before.
 - `public/terms.html` and `public/privacy.html` still mention dementia. Waiting on new legal text from the user.

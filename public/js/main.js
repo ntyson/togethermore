@@ -75,14 +75,13 @@
     loops.forEach(function (v) { if (reduceMotion) v.removeAttribute("autoplay"); vio.observe(v); });
   }
 
-  /* ---------- Social proof: the real number of signups ---------- */
-  // "Join N families" under the hero button, and the founding counter. Both use the live count from the
-  // database (plus cfg.countBaseline) and stay hidden until it reaches cfg.showCountFrom. Never a made-up number.
+  /* ---------- Live site settings: signup count and beta pricing (from /api/site, edited in /admin) ---------- */
+  // window.tmSite resolves to the settings, or null when the server can't say (the static page still works).
   var counter = document.querySelector("[data-counter]");
   var proof = document.querySelector("[data-proof]");
-  function showCounter(n) {
+  function showCounter(n, total) {
     if (!counter) return;
-    var total = cfg.foundingSpots || 1000;
+    total = total || cfg.foundingSpots || 1000;
     var claimed = Math.min(n, total);
     counter.hidden = false;
     counter.querySelector("[data-counter-claimed]").textContent = claimed.toLocaleString();
@@ -91,20 +90,38 @@
     requestAnimationFrame(function () { setTimeout(function () { bar.style.width = (claimed / total) * 100 + "%"; }, 200); });
   }
   if (typeof cfg.spotsClaimed === "number" && cfg.spotsClaimed >= 0) showCounter(cfg.spotsClaimed);
-  if ((proof || cfg.spotsClaimed === "auto") && window.fetch) {
-    fetch("/api/waitlist/count")
-      .then(function (r) { return r.json().catch(function () { return null; }).then(function (d) { return r.ok ? d : null; }); })
-      .then(function (d) {
-        if (!d || typeof d.count !== "number") return;
-        var n = d.count + (Number(cfg.countBaseline) || 0);
-        if (n < (Number(cfg.showCountFrom) || 0)) return;
-        if (proof) {
-          proof.querySelector("[data-proof-count]").textContent = n.toLocaleString();
-          proof.hidden = false;
-        }
-        if (cfg.spotsClaimed === "auto") showCounter(n);
-      })
-      .catch(function () {});
+
+  window.tmSite = !window.fetch ? Promise.resolve(null) : fetch("/api/site")
+    .then(function (r) { return r.json().catch(function () { return null; }).then(function (d) { return r.ok ? d : null; }); })
+    .catch(function () { return null; });
+
+  window.tmSite.then(function (site) {
+    if (!site) return;
+    // Social proof: the real number of signups, hidden until it reaches the admin's threshold. Never made up.
+    if (typeof site.count === "number" && site.count >= (site.showCountFrom || 0)) {
+      if (proof) {
+        proof.querySelector("[data-proof-count]").textContent = site.count.toLocaleString();
+        proof.hidden = false;
+      }
+      if (cfg.spotsClaimed === "auto") showCounter(site.count, site.foundingSpots);
+    }
+    if (!site.betaOpen || !site.terms) return;
+    // Beta pricing
+    var t = site.terms;
+    var values = { locked: t.locked, regular: t.regular, first: t.first, lock: t.lock, "lock-cap": t.lock.charAt(0).toUpperCase() + t.lock.slice(1), terms: t.terms };
+    document.querySelectorAll("[data-price]").forEach(function (el) {
+      var v = values[el.getAttribute("data-price")];
+      if (v) el.textContent = v;
+    });
+    document.querySelectorAll("[data-pricing]").forEach(function (el) { el.hidden = false; });
+    var fine = document.querySelector("[data-founding-fine]");
+    if (fine) fine.hidden = true;
+    var faq = document.querySelector("[data-faq-cost]");
+    if (faq) faq.textContent = "Joining the waitlist is free, with no credit card. To join the beta now, you pay your first month and your price is " + t.lock + ": " + t.terms + " After the beta, the regular price is " + t.regular + " a month.";
+  });
+
+  if (/[?&]checkout=cancelled/.test(location.search)) {
+    setTimeout(function () { toast("No problem. You're still on the waitlist."); }, 600);
   }
 
   /* ---------- Modal helper (used by the waitlist form) ---------- */

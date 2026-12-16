@@ -5,6 +5,22 @@
     {
       "source": "/",
       "destination": "/index.html"
+    },
+    {
+      "source": "/welcome",
+      "destination": "/welcome.html"
+    },
+    {
+      "source": "/admin",
+      "destination": "/admin.html"
+    },
+    {
+      "source": "/sign-in",
+      "destination": "/auth.html"
+    },
+    {
+      "source": "/sign-up",
+      "destination": "/auth.html"
     }
   ],
   "headers": [

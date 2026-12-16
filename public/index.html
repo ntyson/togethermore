@@ -26,7 +26,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Urbanist:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="preload" as="image" href="images/hero-bg.webp" type="image/webp">
-  <link rel="stylesheet" href="css/styles.css?v=5">
+  <link rel="stylesheet" href="css/styles.css?v=7">
 
   <script type="application/ld+json">
   {
@@ -263,6 +263,12 @@
           <div class="founding__glow" aria-hidden="true"></div>
           <h2>Be one of the<br><em>first 1,000 families.</em></h2>
 
+          <div class="price-tag" data-pricing hidden>
+            <span class="price-tag__amount"><span data-price="locked">$499</span><small>/mo</small></span>
+            <span class="price-tag__lock" data-price="lock-cap">Locked in for 12 months</span>
+            <span class="price-tag__regular"><span data-price="regular">$999</span>/mo after the beta</span>
+          </div>
+
           <div class="counter" data-counter hidden>
             <div class="counter__row">
               <span><strong data-counter-claimed>0</strong> of 1,000 spots claimed</span>
@@ -279,7 +285,11 @@
           <a class="btn btn--brand btn--lg" href="#waitlist" data-waitlist-open data-cta="founding">
             Claim my spot <span class="btn__arrow" aria-hidden="true">→</span>
           </a>
-          <p class="founding__fine">Free to join. No credit card. Leave anytime.</p>
+          <p class="founding__fine" data-founding-fine>Free to join. No credit card. Leave anytime.</p>
+          <p class="founding__terms" data-pricing hidden>
+            Join the waitlist free, then choose whether to pay your first month and lock in the beta price:
+            <span data-price="terms">$499 today, then $499 a month for the next 11 months, then $999 a month. Cancel any time.</span>
+          </p>
         </div>
       </div>
     </section>
@@ -313,7 +323,7 @@
           </details>
           <details>
             <summary>What does it cost?</summary>
-            <p>Joining the waitlist is free, with no credit card. Founding families get our best price when we launch.</p>
+            <p data-faq-cost>Joining the waitlist is free, with no credit card. Founding families get our best price when we launch.</p>
           </details>
           <details>
             <summary>Is my information safe?</summary>
@@ -453,7 +463,18 @@
         <div class="success__badge" aria-hidden="true">♥</div>
         <h2 class="modal__title" tabindex="-1" data-success-title>You're on the list.</h2>
         <p class="modal__sub">We'll be in touch at <strong data-waitlist-success-email></strong> as soon as your spot opens.</p>
-        <div class="success__share">
+        <div class="offer" data-offer hidden>
+          <h3>Want to start sooner? Join the beta.</h3>
+          <p class="offer__intro">Pay your first month today and your price is locked in.</p>
+          <div class="offer__price"><span data-price="locked">$499</span><small>/mo</small></div>
+          <p class="offer__lock" data-price="lock-cap">Locked in for 12 months</p>
+          <p class="offer__terms"><span data-price="terms"></span> After the beta, the regular price is <span data-price="regular">$999</span>/mo.</p>
+          <button class="btn btn--brand btn--lg" type="button" data-offer-pay>Pay first month and lock in my price <span class="btn__arrow" aria-hidden="true">→</span></button>
+          <p class="offer__error" data-offer-error role="alert"></p>
+          <p class="offer__skip"><button class="link-btn link-btn--muted" type="button" data-offer-skip>Not now, keep me on the waitlist</button></p>
+          <p class="offer__terms">Secure checkout with Stripe.</p>
+        </div>
+        <div class="success__share" data-success-share>
           <p><strong>Know another family who'd love this?</strong> Share TogetherMore with a brother, sister or friend.</p>
           <div class="share-row">
             <a class="share-btn" data-share-link="whatsapp" href="#" target="_blank" rel="noopener">WhatsApp</a>
@@ -469,8 +490,8 @@
 
   <div class="toast" data-toast role="status" aria-live="polite"></div>
 
-  <script src="js/config.js?v=5"></script>
-  <script src="js/main.js?v=5" defer></script>
-  <script src="js/waitlist.js?v=4" defer></script>
+  <script src="js/config.js?v=6"></script>
+  <script src="js/main.js?v=6" defer></script>
+  <script src="js/waitlist.js?v=6" defer></script>
 </body>
 </html>

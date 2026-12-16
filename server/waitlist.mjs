@@ -1,12 +1,12 @@
 // Waitlist signups: the landing page form posts to POST /api/waitlist on this server.
 //
-// Each signup is saved to the `waitlist` table in Postgres (DATABASE_URL). The table is created on first start.
+// Each signup is saved to the `waitlist` table in Postgres (DATABASE_URL; see db.mjs, which creates the tables).
 // Signups are also passed on to the old waitlist API the site used before (WAITLIST_FORWARD_URL, default below;
 // set it to "off" to stop). With a database, that forward is best effort. Without one, it's the only copy, so its
 // answer decides what the visitor sees.
 //
 // Log lines never include names or emails: only row ids and status codes.
-import pg from "pg";
+import { pool, ready, query } from "./db.mjs";
 
 const LEGACY_URL = "https://api.iankoncevich.com/api/waitlist/submit-lead.php";
 const FORWARD_URL = forwardUrl(process.env.WAITLIST_FORWARD_URL);
@@ -22,29 +22,6 @@ const MAX_BODY = 16 * 1024;
 const RATE_WINDOW_MS = 10 * 60 * 1000;
 const RATE_LIMIT = 10; // signups per IP per window
 
-const SCHEMA = `
-CREATE TABLE IF NOT EXISTS waitlist (
-  id            BIGSERIAL PRIMARY KEY,
-  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-  email         TEXT NOT NULL,
-  email_key     TEXT NOT NULL UNIQUE,
-  name          TEXT NOT NULL,
-  care_name     TEXT NOT NULL,
-  care_age      SMALLINT,
-  help          TEXT,
-  source        TEXT,
-  utm_source    TEXT,
-  utm_medium    TEXT,
-  utm_campaign  TEXT,
-  utm_term      TEXT,
-  utm_content   TEXT,
-  referrer      TEXT,
-  landing_page  TEXT,
-  submissions   INTEGER NOT NULL DEFAULT 1,
-  forwarded_at  TIMESTAMPTZ
-)`;
-
 const INSERT = `
 INSERT INTO waitlist (email, email_key, name, care_name, care_age, help, source,
                       utm_source, utm_medium, utm_campaign, utm_term, utm_content, referrer, landing_page)
@@ -52,27 +29,12 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 ON CONFLICT (email_key) DO UPDATE SET
   email = EXCLUDED.email, name = EXCLUDED.name, care_name = EXCLUDED.care_name, care_age = EXCLUDED.care_age,
   help = EXCLUDED.help, updated_at = now(), submissions = waitlist.submissions + 1
-RETURNING id, (xmax = 0) AS created`;
-
-const pool = process.env.DATABASE_URL
-  ? new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 5, connectionTimeoutMillis: 5000 })
-  : null;
-pool?.on("error", (err) => console.error("waitlist: idle database connection failed:", err.message));
-
-let schemaReady = null;
-function ensureSchema() {
-  if (!pool) return Promise.reject(new Error("DATABASE_URL is not set"));
-  schemaReady ??= pool.query(SCHEMA).catch((err) => {
-    schemaReady = null; // try again on the next signup
-    throw err;
-  });
-  return schemaReady;
-}
+RETURNING id, (xmax = 0) AS created, status`;
 
 export function startWaitlist() {
   const forwardNote = FORWARD_URL ? `also forwarded to ${new URL(FORWARD_URL).host}` : "not forwarded";
   if (pool) {
-    ensureSchema().then(
+    ready().then(
       () => console.log(`waitlist: saving signups to Postgres (${forwardNote})`),
       (err) => console.error("waitlist: can't reach the database yet:", err.message),
     );
@@ -83,30 +45,31 @@ export function startWaitlist() {
   }
 }
 
-export async function closeWaitlist() {
-  await pool?.end().catch(() => {});
-}
-
-// GET /api/waitlist/count: the number of signups, for the "Join N families" line and the founding counter.
+// The number of signups, for the "Join N families" line and the founding counter.
 // Cached for a minute so page views don't each hit the database.
 let countCache = { at: 0, value: null, pending: null };
-export async function handleWaitlistCount(req, res) {
-  if (req.method !== "GET" && req.method !== "HEAD") {
-    res.setHeader("Allow", "GET");
-    return send(res, 405, { count: null });
-  }
-  // No number to show is a normal state (no database yet), not an error: answer 200 with count null.
-  if (!pool) return send(res, 200, { count: null });
+
+/** The cached signup count (null without a database, or if it can't be read). */
+export async function signupCount() {
+  if (!pool) return null;
   if (Date.now() - countCache.at > 60_000) {
-    countCache.pending ??= ensureSchema()
-      .then(() => pool.query("SELECT count(*)::int AS n FROM waitlist"))
+    countCache.pending ??= query("SELECT count(*)::int AS n FROM waitlist")
       .then(({ rows }) => { countCache.at = Date.now(); countCache.value = rows[0].n; })
       .catch((err) => console.error("waitlist: couldn't count signups:", err.message))
       .finally(() => { countCache.pending = null; });
     await countCache.pending;
   }
-  if (countCache.value === null) return send(res, 200, { count: null });
-  return send(res, 200, { count: countCache.value }, { "Cache-Control": "public, max-age=60" });
+  return countCache.value;
+}
+
+/** GET /api/waitlist/count. No number is a normal state (no database yet), so it's 200 with count null. */
+export async function handleWaitlistCount(req, res) {
+  if (req.method !== "GET" && req.method !== "HEAD") {
+    res.setHeader("Allow", "GET");
+    return send(res, 405, { count: null });
+  }
+  const count = await signupCount();
+  return send(res, 200, { count }, count === null ? {} : { "Cache-Control": "public, max-age=60" });
 }
 
 /** Handles POST /api/waitlist. */
@@ -137,19 +100,19 @@ export async function handleWaitlist(req, res) {
 
   if (pool) {
     try {
-      await ensureSchema();
-      const { rows } = await pool.query(INSERT, [
+      const { rows } = await query(INSERT, [
         signup.email, signup.email.toLowerCase(), signup.name, signup.careName, signup.careAge, signup.help,
         signup.source, ...UTM.map((k) => signup[k]), signup.referrer, signup.landingPage,
       ]);
-      const { id, created } = rows[0];
+      const { id, created, status } = rows[0];
       console.log(`waitlist: ${created ? "new signup" : "repeat signup"} #${id}`);
       if (created && countCache.value !== null) countCache.value += 1;
-      send(res, 200, { success: true });
+      // id: so the beta offer that follows can refer to this signup. member: they've already paid for the beta.
+      send(res, 200, { success: true, id: String(id), member: status === "beta" });
       if (FORWARD_URL) {
         forward(signup).then(
           (r) => {
-            if (r.ok) return pool.query("UPDATE waitlist SET forwarded_at = now() WHERE id = $1", [id]);
+            if (r.ok) return query("UPDATE waitlist SET forwarded_at = now() WHERE id = $1", [id]);
             console.warn(`waitlist: forward of #${id} was refused (HTTP ${r.status})`);
           },
         ).catch((err) => console.warn(`waitlist: forward of #${id} failed:`, err.message));

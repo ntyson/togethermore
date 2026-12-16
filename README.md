@@ -5,8 +5,15 @@
 
 The marketing and waitlist site for [togethermore.ai](https://togethermore.ai). It's built to bring in the **founding 1,000 families**.
 
-Plain static HTML/CSS/JS in `public/`, served by a small Node server (`start.mjs`) that also saves waitlist signups to
-Postgres (`waitlist.mjs`). There's no build step.
+The landing page is plain static HTML/CSS/JS in `public/`. A small Express server (`start.mjs`) serves it and adds:
+
+- **The waitlist**: signups are saved to Postgres.
+- **The paid beta**: after joining the waitlist, people can pay their first month with **Stripe** and lock in the beta price.
+- **Accounts**: sign-in with **Clerk**, the same Clerk app as the demo, so it's one account across the site and the app.
+- **`/admin`**: prices and page settings, the waitlist and beta members.
+
+The account pages (`/welcome`, `/admin`, `/sign-in`) load JavaScript bundled by esbuild (`npm run build`, from `client/`).
+The landing page itself needs no build.
 
 ## Run locally
 
@@ -15,13 +22,16 @@ npm install
 npm start
 ```
 
-Then open http://localhost:3000. To save signups locally, start it with `DATABASE_URL=postgresql://…` pointing at any
-Postgres database; the `waitlist` table is created on first start.
+Then open http://localhost:3000 (`npm start` builds the account pages first). To save signups locally, start it with
+`DATABASE_URL=postgresql://…` pointing at any Postgres database; the tables are created on first start. Without Clerk keys,
+local runs have no sign-in at all and `/admin` is open (only off Railway: on Railway, `/admin` stays locked until Clerk is
+set up). Without `STRIPE_SECRET_KEY`, the paid beta is closed and the page only offers the free waitlist.
 
 ## Deploy on Railway
 
-`node start.mjs` serves `public/` on Railway's `$PORT`, and `railway.json` sets the start command, a health check on `/` and
-restart on failure. Signups need a Postgres database: see [Waitlist database](#waitlist-database).
+`railway.json` runs `npm run build` (the account pages) and starts `node start.mjs` on Railway's `$PORT`, with a health check
+on `/` and restart on failure. Signups need a Postgres database: see [Waitlist database](#waitlist-database). The paid beta,
+sign-in and `/admin` need the variables in [Paid beta, accounts and admin](#paid-beta-accounts-and-admin).
 
 1. In Railway, click **New Project → Deploy from GitHub repo** and pick `ntyson/togethermore`.
 2. In the service's **Settings → Source**, set the branch to deploy from (e.g. `main` once this is merged).
@@ -34,17 +44,27 @@ From then on, every push to that branch redeploys.
 
 | Path | What it is |
 | --- | --- |
-| `public/index.html` | The landing page: hero ("Be there for them / Even when you can't" + live signup count), the problem (with sourced figures), the answer (comfort, a more active mind, real-time connection), how it works, trust, Founding 1,000, FAQ (with FAQPage structured data), final call to action |
+| `public/index.html` | The landing page: hero ("Be there for them / Even when you can't" + live signup count), the problem (with sourced figures), the answer (comfort, a more active mind, real-time connection), how it works, trust, Founding 1,000 (with the beta price once it's open), FAQ (with FAQPage structured data), final call to action. The waitlist form ends with the beta offer |
+| `public/welcome.html` | `/welcome`: after paying. Confirms the membership, creates or signs in to the account, links the payment to it |
+| `public/admin.html` | `/admin`: the admin dashboard (admins only) |
+| `public/auth.html` | `/sign-in` and `/sign-up` (Clerk) |
 | `public/terms.html`, `public/privacy.html` | Legal pages (text copied word for word from the current site) |
 | `public/css/styles.css` | All styles |
 | `public/js/config.js` | **Settings you can edit**: where the form posts, founding counter, share text and email subject |
-| `public/js/main.js` | Nav, scroll reveals, founding counter, modal helper, share links (WhatsApp, text, email, copy), analytics hook |
-| `public/js/waitlist.js` | Two-step waitlist form: who it's for, then you (validation + submit) |
+| `public/js/main.js` | Nav, scroll reveals, live count, beta prices from `/api/site`, modal helper, share links (WhatsApp, text, email, copy), analytics hook |
+| `public/js/waitlist.js` | Two-step waitlist form (who it's for, then you), then the beta offer (pay now, or stay on the waitlist) |
 | `public/images/`, `public/videos/` | Brand assets (videos re-encoded to MP4 for faster loading) |
-| `public/serve.json` | Serves `index.html` at `/`, turns off directory listings, caching and security headers |
-| `start.mjs` | The server: static files from `public/`, plus `POST /api/waitlist` and `GET /api/waitlist/count` |
-| `waitlist.mjs` | Checks each signup and saves it to Postgres; also passes it on to the old waitlist API |
-| `package.json`, `railway.json` | Dependencies and Railway deploy config |
+| `public/serve.json` | Page addresses (`/`, `/welcome`, `/admin`, `/sign-in`, `/sign-up`), no directory listings, caching and security headers |
+| `public/build/` | Built by `npm run build` from `client/` (not in git) |
+| `client/` | Browser code for the account pages: `account.js` (Clerk + API helper), `welcome.js`, `admin.js`, `auth-page.js` |
+| `start.mjs` | The server: routes for the waitlist, `/api/site`, the beta, Stripe's webhook and `/api/admin`, then static files from `public/` |
+| `server/db.mjs` | Postgres connection (shared with the demo) and the site's tables |
+| `server/waitlist.mjs` | Checks each signup and saves it to Postgres; also passes it on to the old waitlist API |
+| `server/settings.mjs` | Prices and page settings (edited in `/admin`, stored in the `settings` table) and the price wording |
+| `server/billing.mjs` | Stripe: beta checkout, the webhook, linking a payment to a Clerk account, the billing portal |
+| `server/auth.mjs` | Clerk sign-in on the server, and who's an admin |
+| `server/admin.mjs` | The `/api/admin` routes behind `/admin` |
+| `package.json`, `railway.json` | Dependencies, build and Railway deploy config |
 
 ## Waitlist database
 
@@ -55,8 +75,8 @@ The form has two steps (who it's for, then you) and sends **one** request at the
   "source": "hero", "attribution": { "utm_source": "", "utm_campaign": "", "referrer": "", "landingPage": "/?utm_source=…" } }
 ```
 
-`waitlist.mjs` checks it with the same rules as the form, then saves it to the **`waitlist` table** in Postgres. The answer is
-`{ "success": true }`, or `{ "success": false, "error": "…", "fields": { "email": "…" } }` (shown next to each field).
+`server/waitlist.mjs` checks it with the same rules as the form, then saves it to the **`waitlist` table** in Postgres. The
+answer is `{ "success": true, "id": "12", "member": false }` (`member` is true if that email is already a beta member), or `{ "success": false, "error": "…", "fields": { "email": "…" } }` (shown next to each field).
 
 - **One row per email** (any letter case). If someone signs up again, their row is updated and `submissions` goes up by one.
   Where they first came from (`source`, `utm_*`, `referrer`, `landing_page`) is kept from their first signup.
@@ -65,6 +85,7 @@ The form has two steps (who it's for, then you) and sends **one** request at the
   link they arrived on, so tag ad and email links like `https://togethermore.ai/?utm_source=facebook&utm_campaign=founding`.
 - Spam protection: a hidden honeypot field (bots that fill it are told "success" and nothing is saved), and at most 10 signups
   per IP address every 10 minutes.
+- `status` is `waitlist`, or `beta` once that email has paid for the beta.
 - Logs never include names or emails, only row numbers.
 
 ### Set it up on Railway (once)
@@ -76,11 +97,11 @@ The form has two steps (who it's for, then you) and sends **one** request at the
 
 ### See the signups
 
-Open the Postgres service in Railway and look at the `waitlist` table in its data view, or run SQL there:
+The easiest way is **`/admin` → Waitlist** (with a CSV download). Or open the Postgres service in Railway and look at the `waitlist` table in its data view, or run SQL there:
 
 ```sql
 SELECT count(*) FROM waitlist;
-SELECT created_at, name, email, care_name, care_age, help, source, utm_source FROM waitlist ORDER BY created_at DESC;
+SELECT created_at, name, email, care_name, care_age, help, status, source, utm_source FROM waitlist ORDER BY created_at DESC;
 SELECT coalesce(utm_source, 'direct') AS channel, count(*) FROM waitlist GROUP BY 1 ORDER BY 2 DESC;
 ```
 
@@ -112,16 +133,86 @@ from whoever writes your legal pages.
 ## Social proof: the live signup count
 
 "Join N families already on the waitlist" (under the hero button) and the "N of 1,000 spots claimed" founding counter both show
-the **real number of rows in the `waitlist` table**, from `GET /api/waitlist/count` (cached for a minute). Settings in
-`public/js/config.js`:
+the **real number of rows in the `waitlist` table**, from `GET /api/site` (cached for a minute). Set these in
+**`/admin` → Pricing & page**:
 
 | Setting | What it does |
 | --- | --- |
-| `showCountFrom` | Both stay hidden until the count reaches this (default 50), because a tiny number can put people off |
-| `countBaseline` | Real signups collected before the database existed (e.g. on the old waitlist), added to the live count |
-| `spotsClaimed` | `"auto"` uses the live count; a number shows that number; `null` hides the counter |
+| Show the live signup count from | Both stay hidden until the count reaches this (default 50), because a tiny number can put people off |
+| Signups before the database | Real signups collected before the database existed (e.g. on the old waitlist), added to the live count. Never a made-up number |
+| Founding spots | The size of the founding group (default 1,000) |
 
-Without a database, the endpoint answers `{ "count": null }` and both stay hidden.
+`spotsClaimed` in `public/js/config.js` is `"auto"` (the live count); a number shows that number, `null` hides the counter.
+Without a database the count is `null` and both stay hidden.
+
+## Paid beta, accounts and admin
+
+### How the beta works
+
+Joining the waitlist is free. Right after someone joins, the form offers the **beta**: pay the first month now and the price
+is locked in. Skipping it leaves them on the waitlist, as before.
+
+- Default prices (all editable in `/admin`): **$999 a month** regular, **$499** first month, **$499 a month locked for
+  12 months** (counting the first). The page and Stripe say exactly that: "$499 today, then $499 a month for the next 11
+  months, then $999 a month. Cancel any time."
+- *Months the price is locked* set to **0** means locked for as long as they stay a member.
+- It's a monthly Stripe subscription at the regular price, with a discount for the locked months (a Stripe coupon), so the
+  price goes up by itself when the lock ends. If the first month costs more than the locked price, the difference is a
+  one-time charge on the first invoice. The first month can't cost less than the locked price.
+- **Price changes only apply to new members.** Everyone keeps the terms they paid for (stored on their row).
+- Members cancel any time from **Manage billing or cancel** on `/welcome` (Stripe's customer portal). They keep access to the
+  end of the month they paid for.
+- The page shows the beta only when it's open in `/admin` **and** Stripe is set up.
+
+### What happens after paying
+
+Stripe sends them to `/welcome`, which confirms the payment with Stripe and then asks them to **create their account** (Clerk,
+email prefilled). The payment is linked to that account. A payment is also linked automatically when someone signs in later
+with the same **verified** email. Then the page links to the demo app to set up their companion, and the matching waitlist
+row is marked `beta`.
+
+Paid members are in the **`beta_members` table**: email, `user_id` (their Clerk user id, the same id the demo uses as
+`owner_id`), Stripe ids, `status` (`active`, `past_due`, `canceled`, … or `pending` for a checkout not yet paid), the price
+they locked in, `lock_ends_at` and `current_period_end`. The demo can look up a user's plan by `user_id` (not built yet).
+
+### Set it up on Railway (once)
+
+On the **site** service, add these variables:
+
+| Variable | Value |
+| --- | --- |
+| `DATABASE_URL` | `${{Postgres.DATABASE_URL}}`, the same database as the demo |
+| `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` | The same values as the demo, so it's the same accounts |
+| `ADMIN_EMAILS` | The same as the demo: comma-separated emails that can open `/admin` (the email must be verified in Clerk) |
+| `STRIPE_SECRET_KEY` | Stripe → Developers → API keys. Start with a test key (`sk_test_…`) |
+| `STRIPE_WEBHOOK_SECRET` | From the webhook below (`whsec_…`) |
+| `PUBLIC_SITE_URL` (optional) | e.g. `https://togethermore.ai`, used for Stripe's return links. Default: the address the visitor used |
+| `APP_URL` (optional) | Default for the demo's address. It can also be changed in `/admin` |
+
+In Stripe:
+
+1. **Developers → Webhooks → Add endpoint**: `https://<site address>/api/stripe/webhook`, with the events
+   `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `customer.subscription.created`,
+   `customer.subscription.updated` and `customer.subscription.deleted`. Copy its signing secret into `STRIPE_WEBHOOK_SECRET`.
+2. **Settings → Billing → Customer portal**: turn it on and allow customers to cancel and update their payment method.
+3. Do a full test with test keys and Stripe's test card `4242 4242 4242 4242`, then switch both keys to live ones.
+
+The deploy logs say `sign-in: clerk`, and `billing: STRIPE_SECRET_KEY is not set…` while Stripe is missing. `/admin` →
+Overview shows a checklist of what's connected.
+
+**One account across the site and the demo:** Clerk keeps people signed in across subdomains of one domain (e.g.
+`togethermore.ai` and `app.togethermore.ai`). On two different domains, they sign in once on each (same account, same user
+id), unless you set up Clerk's satellite domains.
+
+### `/admin`
+
+For people whose verified email is in `ADMIN_EMAILS`:
+
+- **Overview**: waitlist size, beta members, monthly revenue from current members, open checkouts, and a setup checklist.
+- **Pricing & page**: first month, locked monthly price, regular price, months locked, beta open or closed, founding spots,
+  when the live count shows, signups from before the database, the demo's address. It previews the exact wording customers
+  will see. The page picks up changes within a minute.
+- **Waitlist** and **Members**: the latest 500, with CSV downloads.
 
 ## Analytics
 
@@ -133,6 +224,7 @@ The page fires these events:
 | `waitlist_step2` | Someone finishes step 1 (who it's for) and moves to step 2 |
 | `waitlist_submit` | A signup succeeds |
 | `waitlist_error` | The API rejects a signup |
+| `beta_offer`, `beta_checkout`, `beta_skip` | The beta offer is shown, someone heads to checkout, or someone stays on the waitlist |
 | `share_native`, `share_copy`, `share_whatsapp`, `share_sms`, `share_email` | Someone shares the site |
 
 `waitlist_*` events carry a `source` property naming the button that opened the form (`hero`, `nav`, `founding`, `final` or

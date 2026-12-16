@@ -6,14 +6,9 @@ window.TM_CONFIG = {
   // to the database. Overrides the data-waitlist-endpoint attribute on the form when set.
   waitlistEndpoint: "/api/waitlist",
 
-  // Social proof. "Join N families already on the waitlist" (under the hero button) and the
-  // "N of 1,000 spots claimed" founding counter both use the REAL number of signups in the database.
-  // They stay hidden until that number reaches `showCountFrom` (a small number can put people off).
-  // `countBaseline`: real signups collected before the database existed (e.g. on the old waitlist),
-  // added to the live count. Never put a made-up number here.
-  // `spotsClaimed`: "auto" uses the live count; a number shows that number; null hides the counter.
-  showCountFrom: 50,
-  countBaseline: 0,
+  // Founding counter ("N of 1,000 spots claimed"): "auto" uses the real number of signups from the
+  // database, a number shows that number, null hides it. The other settings (spots, the threshold below
+  // which the count stays hidden, signups from before the database) are edited in /admin.
   foundingSpots: 1000,
   spotsClaimed: "auto",
 

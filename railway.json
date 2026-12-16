@@ -5,5 +5,8 @@
     "healthcheckPath": "/",
     "healthcheckTimeout": 60,
     "restartPolicyType": "ON_FAILURE"
+  },
+  "build": {
+    "buildCommand": "npm run build"
   }
 }

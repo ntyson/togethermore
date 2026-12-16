@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Welcome to the beta — TogetherMore</title>
+  <meta name="robots" content="noindex">
+  <link rel="icon" type="image/svg+xml" href="/images/favicons/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Urbanist:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/css/styles.css?v=7">
+</head>
+<body class="page">
+  <header class="page__top container"><a href="/" aria-label="TogetherMore home"><img src="/images/logo.svg" alt="TogetherMore" width="150" height="50"></a></header>
+  <main class="page__main container">
+    <section class="welcome" data-state="loading"><p class="muted">Confirming your payment…</p></section>
+
+    <section class="welcome" data-state="processing" hidden>
+      <h1>Almost there…</h1>
+      <p class="muted">Your payment is still processing. This page updates by itself.</p>
+    </section>
+
+    <section class="welcome" data-state="paid" hidden>
+      <h1 id="title">You're in.</h1>
+      <div class="welcome__price">
+        <strong id="price">$499<small>/mo</small></strong>
+        <span id="lock">Locked in</span>
+      </div>
+      <p class="welcome__terms" id="terms"></p>
+
+      <div id="account" class="welcome__step">
+        <h2>Create your account</h2>
+        <p class="muted">You'll use it to set up your companion. Use the email you paid with, so we can connect your membership.</p>
+        <div id="account-slot" class="clerk-slot"></div>
+      </div>
+
+      <div id="ready" class="welcome__step" hidden>
+        <h2>Your account is ready</h2>
+        <p class="muted">Next: record a short video and share a few stories. It takes about ten minutes.</p>
+        <p><a class="btn btn--brand btn--lg" id="go" href="#">Set up your companion <span class="btn__arrow" aria-hidden="true">→</span></a></p>
+        <p><a href="#" id="manage" class="link-btn">Manage billing or cancel</a></p>
+      </div>
+      <p class="muted" id="account-note" role="status"></p>
+    </section>
+
+    <section class="welcome" data-state="signin" hidden>
+      <h1>Your membership</h1>
+      <p class="muted">Sign in to see your beta membership and manage billing.</p>
+      <div id="signin-slot" class="clerk-slot"></div>
+    </section>
+
+    <section class="welcome" data-state="error" hidden>
+      <h1>Hmm.</h1>
+      <p class="muted" id="error-text">Something went wrong.</p>
+      <p>Questions? Email <a href="mailto:hello@togethermore.ai">hello@togethermore.ai</a>. <a href="/">Back to the home page</a></p>
+    </section>
+  </main>
+  <script type="module" src="/build/welcome.js"></script>
+</body>
+</html>
