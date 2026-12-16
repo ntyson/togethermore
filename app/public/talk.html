@@ -15,8 +15,14 @@
     .stage video, .stage .photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
     .stage .photo { filter: saturate(.95); transition: transform 6s ease; }
     .stage.is-speaking .photo { transform: scale(1.03); }
-    .stage__top { position: absolute; left: 16px; right: 16px; top: 16px; display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+    .stage__top { position: absolute; z-index: 2; left: 16px; right: 16px; top: 16px; display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
     .stage__top .chip { background: rgba(0,0,0,.55); backdrop-filter: blur(10px); }
+    .seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 999px; background: rgba(0,0,0,.55); backdrop-filter: blur(10px); }
+    .seg[hidden] { display: none; }
+    .seg button { border: 0; border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 13px; font-weight: 600; color: rgba(255,255,255,.75);
+      background: transparent; cursor: pointer; }
+    .seg button[aria-pressed="true"] { background: #fff; color: #000; }
+    .seg button:disabled { cursor: progress; opacity: .6; }
     .caption { position: absolute; left: 50%; bottom: 96px; translate: -50% 0; width: min(90%, 640px); text-align: center; font-size: clamp(18px, 2.2vw, 24px);
       font-weight: 500; text-shadow: 0 2px 12px rgba(0,0,0,.9); line-height: 1.35; }
     .controls { position: absolute; left: 0; right: 0; bottom: 18px; display: flex; justify-content: center; gap: 12px; }
@@ -58,6 +64,7 @@
         <div class="stage__top">
           <span class="chip" id="who"></span>
           <span class="chip" id="faceChip" hidden></span>
+          <div class="seg" id="faceToggle" role="group" aria-label="Choose face" hidden></div>
         </div>
         <p class="caption" id="caption"></p>
         <div class="controls" id="controls" hidden>
@@ -83,7 +90,7 @@
         <div class="card" style="display:grid;gap:10px">
           <label class="field" style="gap:6px"><span>Face for this call</span>
             <select id="faceSelect" class="select"></select>
-            <small>Pick a face to compare them side by side. "Best available" upgrades automatically.</small>
+            <small>Once both faces are ready, switch between them any time with the Quick / HD toggle on the video, even mid-call.</small>
           </label>
           <div id="progress" hidden style="display:grid;gap:6px"><div style="display:grid;gap:6px"></div></div>
         </div>
