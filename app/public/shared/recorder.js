@@ -81,13 +81,32 @@ export function startRecording(mic, { targetRate = mic.sampleRate } = {}) {
   };
 }
 
-// Voice-activity detection: calls onUtterance(wavBlob) after the speaker pauses.
+// Voice-activity detection: calls onUtterance(wavBlob, stats) after the speaker pauses.
+//
+// Two things make it work on any microphone and any voice:
+//  - It follows a smoothed level (RMS over ~40 ms) and counts speech with a leaky counter, so the
+//    brief dips between syllables and soft consonants don't reset the start of speech, and only a
+//    real pause (silenceMs) ends it.
+//  - The speech level is relative to the room: it tracks the background noise floor while nobody is
+//    talking and counts as speech anything clearly above it (between minThreshold and maxThreshold),
+//    so a quiet laptop mic or a soft voice is heard as well as a loud one.
 export class VoiceDetector {
-  constructor(mic, { onStart, onUtterance, onDiscard, threshold = 0.018, startMs = 180, minVoicedMs = 450, silenceMs = 900, maxMs = 20000, preRollMs = 300 } = {}) {
-    Object.assign(this, { mic, onStart, onUtterance, onDiscard, threshold, startMs, minVoicedMs, silenceMs, maxMs, preRollMs });
+  constructor(
+    mic,
+    { onStart, onUtterance, onDiscard, minThreshold = 0.004, maxThreshold = 0.1, aboveFloor = 3, startMs = 90, minVoicedMs = 120, silenceMs = 900, maxMs = 20000, preRollMs = 500, smoothMs = 40 } = {},
+  ) {
+    Object.assign(this, { mic, onStart, onUtterance, onDiscard, minThreshold, maxThreshold, aboveFloor, startMs, minVoicedMs, silenceMs, maxMs, preRollMs, smoothMs });
+    this.floor = minThreshold / aboveFloor; // background noise level; learned as frames come in
+    this.level = 0; // smoothed level
+    this.energy = 0;
+    this.heardMs = 0; // how much room sound the noise floor has learned from
     this.enabled = false;
     this.reset();
     this.off = mic.onFrame((f, rms) => this.frame(f, rms));
+  }
+  // The level that counts as speech right now.
+  get threshold() {
+    return Math.min(this.maxThreshold, Math.max(this.minThreshold, this.floor * this.aboveFloor));
   }
   reset() {
     this.speaking = false;
@@ -104,32 +123,52 @@ export class VoiceDetector {
     this.reset();
   }
   frame(f, rms) {
-    if (!this.enabled) return;
     const ms = (f.length / this.mic.sampleRate) * 1000;
-    const loud = rms > this.threshold;
+    // Smoothed level: the RMS over roughly the last smoothMs (a running average of energy), so a
+    // click fades in a fraction of a second while a word stays loud from start to end.
+    this.energy += (rms * rms - this.energy) * (1 - Math.exp(-ms / this.smoothMs));
+    this.level = Math.sqrt(this.energy);
+    // Noise floor (the room's background level). It follows quiet moments down at any time, but only
+    // rises while we're listening and nobody is speaking: while the AI version talks (detector off),
+    // the mic also hears its voice from the speakers, and that mustn't be mistaken for the room.
+    // For the first half second of listening it learns fast both ways, and speech can't start yet.
+    if (!this.speaking) {
+      const x = Math.min(rms, this.maxThreshold);
+      const warming = this.enabled && this.heardMs < 500;
+      const k = warming ? 1 - Math.exp(-ms / 60) : x < this.floor ? 1 - Math.exp(-ms / 300) : this.enabled ? 1 - Math.exp(-ms / 4000) : 0;
+      this.floor += (x - this.floor) * k;
+      if (this.enabled) this.heardMs += ms;
+    }
+    if (!this.enabled) return;
+    const threshold = this.threshold;
+    const loud = this.level > threshold;
     if (!this.speaking) {
       this.preRoll.push(f);
       let keep = 0;
       for (let i = this.preRoll.length - 1, t = 0; i >= 0 && t < this.preRollMs; i--, keep++) t += (this.preRoll[i].length / this.mic.sampleRate) * 1000;
       this.preRoll = this.preRoll.slice(-keep);
-      this.loudMs = loud ? this.loudMs + ms : 0;
-      if (this.loudMs >= this.startMs) {
+      // Leaky count, so a short dip doesn't start the count over.
+      this.loudMs = loud ? this.loudMs + ms : Math.max(0, this.loudMs - ms / 2);
+      if (this.loudMs >= this.startMs && this.heardMs >= 500) {
         this.speaking = true;
         this.frames = [...this.preRoll];
         this.quietMs = 0;
         this.spokenMs = this.loudMs;
         this.voicedMs = this.loudMs;
+        this.startThreshold = threshold;
         this.onStart?.();
       }
       return;
     }
     this.frames.push(f);
     this.spokenMs += ms;
-    this.quietMs = loud ? 0 : this.quietMs + ms;
-    if (loud) this.voicedMs += ms;
+    // A little hysteresis: once speaking, only clearly quieter counts as a pause.
+    const stillLoud = this.level > this.startThreshold * 0.7;
+    this.quietMs = stillLoud ? 0 : this.quietMs + ms;
+    if (rms > threshold) this.voicedMs += ms; // raw level, so a click counts for milliseconds, not the smoothing time
     if (this.quietMs >= this.silenceMs || this.spokenMs >= this.maxMs) {
-      // A short blip (a click, a cough, the speaker's own echo) isn't speech: drop it.
-      const stats = { voicedMs: Math.round(this.voicedMs), spokenMs: Math.round(this.spokenMs), cut: this.spokenMs >= this.maxMs };
+      const stats = { voicedMs: Math.round(this.voicedMs), spokenMs: Math.round(this.spokenMs), cut: this.spokenMs >= this.maxMs, threshold: +this.startThreshold.toFixed(4), noiseFloor: +this.floor.toFixed(4) };
+      // A click or a cough isn't speech: drop it.
       if (this.voicedMs < this.minVoicedMs) {
         this.reset();
         this.onDiscard?.(stats);
