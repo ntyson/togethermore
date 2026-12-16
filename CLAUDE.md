@@ -60,8 +60,10 @@ integration. There is no Railway CLI or token in our dev sessions, so deploys on
     │   ├── people.js     profiles: "self" (the family member) and "lovedOne"; Life Story entries, topics
     │   ├── memory.js     Claude jobs that grow a Life Story: training interviewer, learn-from-call, summary
     │   ├── sentences.js  sentence splitter for low-latency speech
-    │   ├── store.js      JSON-file storage in DATA_DIR (clones/, uploads/), locked patch()
-    │   └── usage.js      spend meter: every paid call logged to DATA_DIR/usage/*.jsonl, rates, live provider balances
+    │   ├── db.js         Postgres (DATABASE_URL): schema, JSON-document tables, row-locked patch(); file fallback for local dev
+    │   ├── import-files.js  one-time import of the old DATA_DIR files into Postgres at startup
+    │   ├── store.js      AI versions, photos, training videos (chunked in Postgres, with Range support)
+    │   └── usage.js      spend meter: every paid call logged (usage_events table), rates, live provider balances
     ├── client/           browser sources, bundled by esbuild into public/build/
     │   ├── auth.js       loads Clerk, adds the session token to /api calls, account menu; every page calls startAuth()
     │   ├── admin.js      admin dashboard: users (block, delete), all AI versions and assets, owners, retries, Spending tab
@@ -73,7 +75,7 @@ integration. There is no Railway CLI or token in our dev sessions, so deploys on
 
 ## How the demo works (short version)
 
-0. **Profiles** (`lib/people.js`, stored in `DATA_DIR/people/`). Two kinds, both with a growing **Life Story**
+0. **Profiles** (`lib/people.js`, stored in the `people` table). Two kinds, both with a growing **Life Story**
    (entries by topic, plus a Claude-written summary):
    - **Loved one** (`kind: "lovedOne"`): the person with dementia an AI version is for (Mom, Dad, a husband…). Made
      first, with a short form at `/people/new`. Subscriptions will attach here (`plan`, "founding" for now).
@@ -103,10 +105,16 @@ integration. There is no Railway CLI or token in our dev sessions, so deploys on
 
 | Service | Variables |
 | --- | --- |
-| Demo (`/app`) | `ANTHROPIC_API_KEY`, `ELEVENLABS_API_KEY`, `ANAM_API_KEY`, `TAVUS_API_KEY`, `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `ADMIN_EMAILS`, `DATA_DIR=/data` (optional: `MAX_AI_VERSIONS_PER_USER`, `DEMO_PASSWORD` (used only without Clerk), `SIMLI_API_KEY`, `PUBLIC_URL`, `CLAUDE_MODEL`, `ANAM_AVATAR_MODEL`, `ANTHROPIC_ADMIN_KEY` (an Admin API key, only so /admin → Spending can show the real Anthropic bill)) |
+| Demo (`/app`) | `ANTHROPIC_API_KEY`, `ELEVENLABS_API_KEY`, `ANAM_API_KEY`, `TAVUS_API_KEY`, `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `ADMIN_EMAILS`, `DATABASE_URL=${{Postgres.DATABASE_URL}}` (optional: `DATA_DIR=/data`, `MAX_AI_VERSIONS_PER_USER`, `DEMO_PASSWORD` (used only without Clerk), `SIMLI_API_KEY`, `PUBLIC_URL`, `CLAUDE_MODEL`, `ANAM_AVATAR_MODEL`, `ANTHROPIC_ADMIN_KEY` (an Admin API key, only so /admin → Spending can show the real Anthropic bill)) |
 | Site (`/`) | `DATABASE_URL` (reference to the Railway Postgres: `${{Postgres.DATABASE_URL}}`) (optional: `WAITLIST_FORWARD_URL`, `off` to stop forwarding to the old waitlist API) |
 
-The demo service needs a **volume mounted at `/data`** so AI versions survive redeploys. Both services are started directly with `node`
+**Data lives in Postgres** (one Postgres service in the Railway project, shared: the site writes the `waitlist` table,
+the demo the tables below; both get `DATABASE_URL` as a reference variable). Tables: `clones`, `people` (JSON documents in a `data` column, plus `owner_id` etc. for queries), `photos`,
+`videos` + `video_chunks` (training videos, kept 7 days), `usage_events`, `settings` (spend rates, import marker).
+On first start with Postgres, the old files in `DATA_DIR` were imported once (`lib/import-files.js`) and left on the
+volume as a backup. Uploads still land briefly in `DATA_DIR/uploads` before being copied into Postgres, so the volume
+is optional now. Without `DATABASE_URL` (local dev) the app falls back to JSON files in `DATA_DIR`. Run one instance
+per deploy anyway: live call metering and a few small locks are in memory. Both services are started directly with `node`
 (site: `start.mjs`, demo: `server.js`), not `npm start`, and exit with code 0 on `SIGTERM`. Railway sends that
 when it stops the old container on each deploy. Through npm, that showed up as a "Deployment crashed" every time.
 
@@ -164,7 +172,7 @@ when it stops the old container on each deploy. Through npm, that showed up as a
   doesn't list profiles yet. Billing per loved one isn't built (only `plan.status`).
 - **Spending** (/admin → Spending): the app meters every paid call itself (Claude tokens per model, ElevenLabs characters,
   transcription seconds and voice clones, Anam/Tavus/Simli face minutes from the call page's heartbeat, avatar and face
-  trainings) and prices it with rates an admin can edit (stored in `DATA_DIR/usage/rates.json`; defaults are guesses
+  trainings) and prices it with rates an admin can edit (stored in the `settings` table; defaults are guesses
   until set to the real plan rates). It also shows live balances: ElevenLabs credits (the key needs the user-read
   permission), Anam minutes from its sessions API, and the real Anthropic bill if `ANTHROPIC_ADMIN_KEY` is set. Tavus
   has no billing API. Metered numbers are estimates; invoices are the real bill.

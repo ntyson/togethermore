@@ -5,11 +5,9 @@
 // Ownership: a person belongs to one user (ownerId). Each user has at most one "self" profile, and
 // every AI version they make takes its personality from it, so it carries across all their AI versions.
 // Each loved one is who an AI version is for (and, later, what a subscription is attached to).
-import fs from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
-
-const ID_RE = /^[0-9a-f-]{36}$/;
+import { FileDocs, PgDocs } from "./db.js";
 
 // Topics the Life Story is organised by; training sessions work through the gaps.
 export const TOPICS = {
@@ -50,62 +48,30 @@ const FIELDS = {
 };
 
 export class People {
-  constructor(dataDir) {
-    this.dir = path.join(dataDir, "people");
-    this.locks = new Map();
+  constructor(dataDir, pool = null) {
+    this.docs = pool ? new PgDocs(pool, "people") : new FileDocs(path.join(dataDir, "people"));
     this.selfLocks = new Map();
   }
-  async init() {
-    await fs.mkdir(this.dir, { recursive: true });
+  init() {
+    return this.docs.init();
   }
-  file(id) {
-    return ID_RE.test(id || "") ? path.join(this.dir, `${id}.json`) : null;
-  }
-  async get(id) {
-    const f = this.file(id);
-    if (!f) return null;
-    try {
-      return JSON.parse(await fs.readFile(f, "utf8"));
-    } catch {
-      return null;
-    }
+  get(id) {
+    return this.docs.get(id);
   }
   async list(filter = () => true) {
-    const out = [];
-    for (const n of await fs.readdir(this.dir)) {
-      if (!n.endsWith(".json")) continue;
-      const p = await this.get(n.slice(0, -5));
-      if (p && filter(p)) out.push(p);
-    }
-    return out.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    return (await this.docs.list()).filter(filter).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
-  async write(p) {
-    const f = this.file(p.id);
-    await fs.writeFile(`${f}.tmp`, JSON.stringify(p, null, 2));
-    await fs.rename(`${f}.tmp`, f);
+  write(p) {
+    return this.docs.write(p);
   }
-  async patch(id, fn) {
-    const prev = this.locks.get(id) || Promise.resolve();
-    let release;
-    const mine = new Promise((r) => (release = r));
-    const tail = prev.then(() => mine);
-    this.locks.set(id, tail);
-    await prev;
-    try {
-      const p = await this.get(id);
-      if (!p) return null;
+  patch(id, fn) {
+    return this.docs.patch(id, async (p) => {
       await fn(p);
       p.updatedAt = new Date().toISOString();
-      await this.write(p);
-      return p;
-    } finally {
-      release();
-      if (this.locks.get(id) === tail) this.locks.delete(id);
-    }
+    });
   }
-  async remove(id) {
-    const f = this.file(id);
-    if (f) await fs.rm(f, { force: true });
+  remove(id) {
+    return this.docs.remove(id);
   }
 
   async create(kind, owner, fields = {}) {
