@@ -82,6 +82,7 @@ app.param("id", async (req, res, next, id) => {
 const ownerOf = (user) => (user.local ? null : { id: user.id, email: user.email, name: user.name });
 const canAccessPerson = (user, p) => Boolean(user.isAdmin || (!user.local && p.ownerId === user.id));
 app.param("pid", async (req, res, next, pid) => {
+  if (!req.path.startsWith("/api/")) return next(); // pages check sign-in in the browser; their API calls are checked here
   const person = await people.get(pid).catch(() => null);
   if (!person || !canAccessPerson(req.user, person)) return res.status(404).json({ error: "Not found" });
   req.person = person;
