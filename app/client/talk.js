@@ -19,6 +19,7 @@ const el = {
   caption: $("caption"), controls: $("controls"), overlay: $("overlay"), title: $("title"), subtitle: $("subtitle"), start: $("start"),
   error: $("error"), status: $("status"), statusDot: $("statusDot"), level: $("level"), log: $("log"), notes: $("notes"),
   mute: $("mute"), interrupt: $("interrupt"), end: $("end"), del: $("delete"), faceSelect: $("faceSelect"), progress: $("progress"),
+  faceToggle: $("faceToggle"),
 };
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -37,6 +38,7 @@ let current = null; // AbortController for the in-flight turn
 let levelTimer = null;
 let resumeTimer = null;
 let pollTimer = null;
+let switching = null; // the face kind being switched to mid-call
 
 function setStatus(text, dot = "") {
   el.status.textContent = text;
@@ -87,7 +89,7 @@ class SimliRenderer {
     this.client = new SimliClient(session.session_token, el.video, el.audio, null, LogLevel.ERROR);
     this.client.on("speaking", () => speaking(true));
     this.client.on("silent", () => speaking(false));
-    this.client.on("stop", () => inCall && endCall("The video session ended."));
+    this.client.on("stop", () => inCall && !this.stopping && endCall("The video session ended."));
     this.client.on("error", (d) => console.warn("Simli error", d));
     await this.client.start();
     showVideo(true);
@@ -100,6 +102,7 @@ class SimliRenderer {
     this.client.ClearBuffer();
   }
   async stop() {
+    this.stopping = true;
     await this.client?.stop();
   }
 }
@@ -267,7 +270,99 @@ function renderProgress(changed = false) {
     `<option value="">Best available (${esc(options[0]?.label || "Voice only")})</option>` +
     options.map((o) => `<option value="${o.kind}">${esc(o.label)}: ${esc(o.detail)}</option>`).join("");
   if ([...el.faceSelect.options].some((o) => o.value === keep)) el.faceSelect.value = keep;
-  if (changed && inCall) el.notes.textContent = `A better face is ready: ${options[0]?.label}. It will be used on your next call.`;
+  if (changed && inCall) el.notes.textContent = `A better face is ready: ${options[0]?.label}. Switch to it with the toggle on the video.`;
+  renderFaceToggle();
+}
+
+// Quick / HD toggle on the video. Shown once more than one real face can be used.
+// Before a call it picks the face to start with; during a call it switches live.
+function toggleChoices() {
+  const seen = new Set();
+  return (clone?.available || []).filter((o) => ["anam", "tavus"].includes(o.kind) && !seen.has(o.kind) && seen.add(o.kind));
+}
+function renderFaceToggle() {
+  const choices = toggleChoices();
+  el.faceToggle.hidden = choices.length < 2;
+  if (el.faceToggle.hidden) return;
+  const active = switching || (inCall ? face?.kind : el.faceSelect.value || clone.available[0]?.kind);
+  el.faceToggle.innerHTML = choices
+    .map((o) => {
+      const name = o.kind === "anam" ? "Quick" : o.watermark ? "HD preview" : "HD";
+      return `<button type="button" data-kind="${o.kind}" aria-pressed="${o.kind === active}" title="${esc(o.label)}: ${esc(o.detail)}"${switching ? " disabled" : ""}>${name}</button>`;
+    })
+    .join("");
+}
+el.faceToggle.addEventListener("click", (e) => {
+  const kind = e.target.closest("button")?.dataset.kind;
+  if (!kind) return;
+  if (inCall) return switchFace(kind);
+  el.faceSelect.value = kind;
+  renderFaceToggle();
+});
+el.faceSelect.addEventListener("change", () => {
+  if (inCall) switchFace(el.faceSelect.value || clone.available[0]?.kind || "voice");
+  else renderFaceToggle();
+});
+
+// Starts a renderer for the requested face (or the best one). Falls back to voice only.
+async function openFace(requested) {
+  const session = await fetch(`/api/clones/${id}/session`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ face: requested || undefined }),
+  })
+    .then((r) => r.json())
+    .catch(() => ({ mode: "voice-only" }));
+  if (session.warning) el.notes.textContent = session.warning;
+
+  const kind = { tavus: "tavus", anam: "anam", simli: "simli" }[session.mode] || "voice";
+  let r = null;
+  try {
+    r = new RENDERERS[kind]();
+    await r.start(session);
+    setFaceChip(kind === "voice" ? { kind, label: "Voice only" } : session.face || { kind, label: kind });
+  } catch (err) {
+    console.warn("Face failed, falling back to voice only", err);
+    await r?.stop().catch(() => {});
+    r = new VoiceRenderer();
+    await r.start();
+    showVideo(false);
+    el.notes.textContent = `Live face unavailable (${err?.message || err}). Using voice only.`;
+    setFaceChip({ kind: "voice", label: "Voice only" });
+  }
+  return r;
+}
+
+// Swap the face mid-call. The mic, the conversation so far and the voice all carry on.
+async function switchFace(kind) {
+  if (!inCall || switching || face?.kind === kind) return renderFaceToggle();
+  switching = kind;
+  el.faceSelect.value = kind;
+  renderFaceToggle();
+  current?.abort(); // stop whatever is being said; the new face picks up from the next turn
+  clearTimeout(resumeTimer);
+  vad?.setEnabled(false);
+  playbackEndsAt = performance.now();
+  el.caption.textContent = "";
+  speaking(false);
+  const label = toggleChoices().find((o) => o.kind === kind)?.label || "the other face";
+  setStatus(`Switching to ${label}…`, "warn");
+  const old = face;
+  face = null;
+  try {
+    await old?.stop();
+  } catch {}
+  showVideo(false);
+  const next = await openFace(kind);
+  switching = null;
+  if (!inCall) {
+    await next.stop().catch(() => {});
+    return renderFaceToggle();
+  }
+  face = next;
+  el.notes.textContent = face.kind === kind ? `Switched to ${label}.` : el.notes.textContent;
+  renderFaceToggle();
+  listen();
 }
 
 function setFaceChip(choice) {
@@ -290,34 +385,12 @@ async function startCall() {
     return showError("Microphone access is needed for the call. Allow it in your browser and try again.");
   }
 
-  const session = await fetch(`/api/clones/${id}/session`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ face: el.faceSelect.value || undefined }),
-  })
-    .then((r) => r.json())
-    .catch(() => ({ mode: "voice-only" }));
-  if (session.warning) el.notes.textContent = session.warning;
-
-  const kind = { tavus: "tavus", anam: "anam", simli: "simli" }[session.mode] || "voice";
   inCall = true;
-  try {
-    face = new RENDERERS[kind]();
-    await face.start(session);
-    setFaceChip(session.face || { kind, label: kind });
-  } catch (err) {
-    console.warn("Face failed, falling back to voice only", err);
-    await face?.stop().catch(() => {});
-    face = new VoiceRenderer();
-    await face.start();
-    showVideo(false);
-    el.notes.textContent = `Live face unavailable (${err?.message || err}). Using voice only.`;
-    setFaceChip({ kind: "voice", label: "Voice only" });
-  }
+  face = await openFace(el.faceSelect.value);
+  renderFaceToggle();
 
   el.overlay.hidden = true;
   el.controls.hidden = false;
-  el.faceSelect.disabled = true;
 
   vad = new VoiceDetector(mic, {
     onStart: () => setStatus("Listening…", "live"),
@@ -333,7 +406,7 @@ async function startCall() {
 }
 
 function listen(prompt = "Your turn — go ahead and talk") {
-  if (!mic || busy) return;
+  if (!mic || busy || switching) return;
   // Wait until the AI version has finished speaking so the mic doesn't hear it. Video faces
   // (Tavus, Anam) play a little behind the audio we send, so give them more margin.
   const margin = face && face.kind !== "voice" ? 1200 : 450;
@@ -462,7 +535,7 @@ async function endCall(message) {
   el.controls.hidden = true;
   el.overlay.hidden = false;
   showVideo(false);
-  el.faceSelect.disabled = false;
+  renderFaceToggle();
   el.title.textContent = "Call ended";
   el.subtitle.textContent = message || `Call ${clone.name} again any time.`;
   el.start.textContent = "Call again";
