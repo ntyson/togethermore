@@ -131,6 +131,7 @@ Calls get both Life Stories in the prompt: the summary (rewritten after each tra
 | `lib/persona.js` | System prompt for the AI version |
 | `lib/sentences.js` | Splits Claude's stream into sentences for low-latency speech |
 | `lib/db.js` | Postgres connection and schema; JSON-document tables with row-locked read-modify-write (file fallback without `DATABASE_URL`) |
+| `lib/calllog.js` | Call logs: each call's timeline from the browser and the server (`calls`, `call_events`), kept 30 days; read at /admin → Calls |
 | `lib/import-files.js` | One-time import of the old `DATA_DIR` files into Postgres |
 | `lib/store.js` | AI versions, photos, and training videos (stored in 4 MB chunks, served with Range support) |
 | `public/create.html`, `public/create.js` | Capture wizard (guided talk-then-still recording, or upload) |
