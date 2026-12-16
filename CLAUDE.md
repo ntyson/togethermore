@@ -96,8 +96,15 @@ integration. There is no Railway CLI or token in our dev sessions, so deploys on
      `/talk/:id?for=<lovedOneId>`).
    - **Training sessions** (`/people/:id/train`): Claude interviews you (about yourself, or about your loved one), files
      each answer as entries, and asks the next question aimed at empty topics. Typed or spoken answers.
-   - **Calls teach too:** when a call ends, the transcript is sent and anything new the loved one shared is filed in
-     their Life Story, marked "from a call" (it may be inaccurate, and the prompt says so).
+   - **Calls teach too, both ways:** after every call the server rebuilds the transcript from its own call log and one
+     Claude pass (`learnFromCall` in `lib/memory.js`) files (a) what the loved one shared into *their* Life Story,
+     (b) what came up about you (what they said about you, memories involving you) into *your* Life Story, which every
+     AI version of you shares, and (c) a short **call note** on your profile (`callNotes`). The last 6 notes with that
+     loved one go into the next call's prompt, so it picks up where the last one left off. Entries are marked "from a
+     call" (may be inaccurate; the prompt says so). Triggered by the call page's `call.end` log event, plus a 5-minute
+     sweep for calls that went quiet (tab closed); a call that carries on later is learned again, never twice for the
+     same turns. Profile pages show the notes under "Recent calls". (Before this, the browser sent the transcript with
+     `sendBeacon`, which can't carry the Clerk token, so calls likely weren't being filed in production.)
    - AI versions made before profiles existed were converted at startup (`migrateToProfiles` in `server.js`).
 1. **Capture** (`/create`): consent → **one video** (read a script for 30–90 s, then sit still for 30 s; recorded in the browser
    or uploaded from a phone) → stories and speaking style.
@@ -116,7 +123,7 @@ integration. There is no Railway CLI or token in our dev sessions, so deploys on
 
 | Service | Variables |
 | --- | --- |
-| Demo (`/app`) | `ANTHROPIC_API_KEY`, `ELEVENLABS_API_KEY`, `ANAM_API_KEY`, `TAVUS_API_KEY`, `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `ADMIN_EMAILS`, `DATABASE_URL=${{Postgres.DATABASE_URL}}` (optional: `DATA_DIR=/data`, `MAX_AI_VERSIONS_PER_USER`, `DEMO_PASSWORD` (used only without Clerk), `SIMLI_API_KEY`, `PUBLIC_URL`, `CLAUDE_MODEL`, `ANAM_AVATAR_MODEL`, `ANTHROPIC_ADMIN_KEY` (an Admin API key, only so /admin → Spending can show the real Anthropic bill)) |
+| Demo (`/app`) | `ANTHROPIC_API_KEY`, `ELEVENLABS_API_KEY`, `ANAM_API_KEY`, `TAVUS_API_KEY`, `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `ADMIN_EMAILS`, `DATABASE_URL=${{Postgres.DATABASE_URL}}` (optional: `DATA_DIR=/data`, `MAX_AI_VERSIONS_PER_USER`, `DEMO_PASSWORD` (used only without Clerk), `SIMLI_API_KEY`, `PUBLIC_URL`, `CLAUDE_MODEL`, `CLAUDE_FAST` (`off` to stop Claude fast mode), `ANAM_AVATAR_MODEL`, `ANTHROPIC_ADMIN_KEY` (an Admin API key, only so /admin → Spending can show the real Anthropic bill)) |
 | Site (`/`) | `DATABASE_URL=${{Postgres.DATABASE_URL}}` (the same database as the demo), `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `ADMIN_EMAILS` (same values as the demo), `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` (optional: `PUBLIC_SITE_URL`, `APP_URL`, `WAITLIST_FORWARD_URL`, `off` to stop forwarding to the old waitlist API) |
 
 **Data lives in Postgres** (one Postgres service in the Railway project, shared: the site writes the `waitlist` and
@@ -214,10 +221,19 @@ when it stops the old container on each deploy. Through npm, that showed up as a
   each turn on the browser and the server (what speech-to-text heard, Claude's reply, timings per step, errors and
   timeouts), mute/interrupt, page hidden, page errors and the end. Logs hold transcripts but never audio; kept 30 days.
   Turns time out after 45 s on the server and 60 s of silence in the browser, so nothing hangs silently.
-- **Voice detection** (`app/public/shared/recorder.js`, `VoiceDetector`): speech is anything ~3× above the room's noise
-  floor (learned while listening; it only rises while listening, so the AI's own voice through the speakers isn't learned),
-  smoothed over ~40 ms with a leaky start counter so syllable gaps don't reset it; 0.5 s of pre-roll; short answers
-  ("yes") count. Each `vad.utterance` / `vad.discarded` log event shows the threshold and noise floor used.
+- **Voice detection** (`app/client/vad.js`, `SileroDetector`): the **Silero VAD** neural model (v5, via onnxruntime-web
+  in WebAssembly) scores every 32 ms of mic audio for speech (0–1). Speech ≥ 0.5, silence < 0.35; a turn ends after
+  **0.7 s** of silence; 0.4 s pre-roll; ≥ 160 ms of speech counts (so "yes" does), clicks, hum and steady noise don't.
+  Model files are copied to `public/build/vad/` by `npm run build` (`scripts/copy-vad.mjs`) and served gzipped (~6 MB,
+  cached a day); the call page starts downloading them on page load. If they can't load, it falls back to the old
+  loudness detector (`VoiceDetector` in `public/shared/recorder.js`) and logs `vad.fallback`. **"Kept talking":**
+  while the reply is being prepared the detector keeps listening; if they carry on after a pause, that reply is dropped
+  (`turn.continued`) and everything they said goes as one turn. `mic.levels` events show the model's max speech score.
+- **Lag:** Claude runs in **fast mode** (Opus 5.5, `speed: "fast"`, ~2.5x output speed at 2x the Claude price; set
+  `CLAUDE_FAST=off` to turn it off). If the account can't use it, the turn retries at normal speed and fast mode rests
+  15 min (`turn.fastModeOff`). The conversation so far is prompt-cached (top-level `cache_control`). The mic re-opens
+  0.35 s (voice only), 0.9 s (Anam) or 1.2 s (Tavus) after the reply finishes. The call log page shows
+  "Avg wait for a reply" (end of speech detected → first reply audio).
 - **Self-test:** open `/api/clones/<id>/selftest` on the demo. It runs voice → speech-to-text → Claude on their own and
   prints which step fails and why. The call page also shows the reason in small print when a turn isn't understood.
 - **HD face failed** (e.g. Tavus billing)? The call page shows **Retry HD face**. It reuses the kept training video, or asks

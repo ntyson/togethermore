@@ -117,7 +117,7 @@ async function renderProfile() {
 
     <section class="card" style="display:grid;gap:14px">
       <div class="head"><h2>${isSelf ? "Your" : `${esc(label)}'s`} Life Story</h2><a class="btn btn--brand" href="/people/${person.id}/train">Start a training session →</a></div>
-      <p class="muted small">${person.entries} ${person.entries === 1 ? "entry" : "entries"}. Training sessions ask you questions and file the answers here${isSelf ? "" : `, and calls add what ${esc(label)} shares`}. Pick a topic to focus on:</p>
+      <p class="muted small">${person.entries} ${person.entries === 1 ? "entry" : "entries"}. Training sessions ask you questions and file the answers here, and every call adds ${isSelf ? "what comes up about you" : `what ${esc(label)} shares`}. Pick a topic to focus on:</p>
       <div class="chips">${topics.filter(([id]) => id !== "calls" && id !== "other").map(([id, name]) => `<a class="topic ${person.coverage[id] ? "" : "topic--empty"}" href="/people/${person.id}/train?focus=${id}">${esc(name)} <b>${person.coverage[id] || ""}</b></a>`).join("")}</div>
       ${person.summary ? `<details><summary class="muted small" style="cursor:pointer">What the AI knows, in short</summary><p class="summary" style="margin-top:10px">${esc(person.summary)}</p></details>` : ""}
       ${groups || `<p class="muted">Nothing yet. A 5-minute training session is the quickest way to start.</p>`}
@@ -126,6 +126,10 @@ async function renderProfile() {
         <div class="actions"><select name="topic" class="btn btn--ghost btn--sm">${topics.filter(([id]) => id !== "calls").map(([id, name]) => `<option value="${id}">${esc(name)}</option>`).join("")}</select><button class="btn btn--light btn--sm">Add</button></div>
       </form>
     </section>
+
+    ${(person.callNotes || []).length ? `<section class="card" style="display:grid;gap:10px"><h2>Recent calls</h2>
+      <p class="muted small">After each call, what was said is filed into ${isSelf ? "your Life Story and your loved one's" : `${esc(label)}'s Life Story and yours`}, and a short note helps the next call pick up where this one left off.</p>
+      ${person.callNotes.map((n) => `<div class="entry"><p>${esc(n.text)}</p><span class="src src--call">${esc(new Date(n.at).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }))}${isSelf && n.with ? ` · with ${esc(n.with)}` : ""}</span></div>`).join("")}</section>` : ""}
 
     ${aiSection}
 

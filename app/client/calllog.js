@@ -26,9 +26,14 @@ const MEANING = {
   "face.audioError": "Couldn't send audio to the face",
   "face.switch": "Switched face",
   listening: "Listening for speech",
-  "vad.speechStarted": "Heard sound, recording",
+  "vad.ready": "Voice detector ready (Silero)",
+  "vad.fallback": "Voice model didn't load, using the loudness detector",
+  "vad.speechStarted": "Heard speech, recording",
   "vad.utterance": "Speech ended, sending",
-  "vad.discarded": "Sound too short to be speech, ignored",
+  "vad.discarded": "Too short to be speech, ignored",
+  "turn.continued": "They kept talking: dropped that reply, waiting for the rest",
+  "turn.fastModeOff": "Claude fast mode unavailable, used normal speed",
+  "call.learned": "Filed into the Life Stories",
   "turn.sent": "Turn sent to the server",
   "turn.start": "Server got the turn",
   "turn.heard": "Speech-to-text heard",
@@ -102,6 +107,11 @@ function summarize() {
   const levels = tl.filter((e) => e.type === "mic.levels");
   const loudest = levels.reduce((m, e) => Math.max(m, e.max || 0), 0);
   const threshold = levels.find((e) => e.threshold)?.threshold;
+  const engine = tl.find((e) => e.type === "vad.ready") ? "Silero" : tl.find((e) => e.type === "vad.fallback") ? "Loudness (fallback)" : "Loudness";
+  // Wait for a reply: from the end of their speech being detected to the first of the reply's audio.
+  const spoken = new Set(tl.filter((e) => e.type === "turn.sent" && e.kind === "turn").map((e) => e.turn));
+  const waits = tl.filter((e) => e.type === "turn.received" && spoken.has(e.turn) && e.firstAudioMs != null).map((e) => e.firstAudioMs);
+  const avgWait = waits.length ? waits.reduce((a, b) => a + b, 0) / waits.length / 1000 : null;
   const count = (type) => tl.filter((e) => e.type === type).length;
   const length = (tl.length ? tl.at(-1).t - tl[0].t : 0) / 1000;
   const tiles = [
@@ -112,6 +122,8 @@ function summarize() {
     [count("turn.done"), "Turns answered"],
     [count("turn.empty") + count("vad.discarded"), "Not heard / ignored"],
     [count("turn.error") + count("turn.timeout") + count("turn.stalled") + count("turn.serverError"), "Turn errors"],
+    [avgWait == null ? "—" : `${avgWait.toFixed(1)} s`, "Avg wait for a reply"],
+    [engine, "Voice detection"],
     [levels.length ? `${loudest.toFixed(3)}${threshold ? ` (speech ≥ ${threshold})` : ""}` : "—", "Loudest mic level"],
   ];
   $("summary").innerHTML = tiles.map(([b, s]) => `<div class="card"><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join("");

@@ -11,6 +11,7 @@ import express from "express";
 import multer from "multer";
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
+import fsSync from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import Anthropic from "@anthropic-ai/sdk";
@@ -24,7 +25,7 @@ import * as anam from "./lib/anam.js";
 import * as tavus from "./lib/tavus.js";
 import { initialFaces, startFaceJobs, startTavusJob, canRetryTavus, sweepOldVideos, VIDEO_KEEP_DAYS, refreshFaces, availableFaces, pickFace, faceSummary } from "./lib/faces.js";
 import { buildSystemPrompt } from "./lib/persona.js";
-import { People, TOPICS, addEntries, cleanFields, coverage, lovedOneLabel } from "./lib/people.js";
+import { People, TOPICS, addEntries, addCallNote, callNotesFor, cleanFields, coverage, lovedOneLabel } from "./lib/people.js";
 import { interview, learnFromCall, summarize } from "./lib/memory.js";
 import { SentenceSplitter } from "./lib/sentences.js";
 import { Usage, elevenLabsAccount, anamAccount, anthropicAccount, clearLiveCache } from "./lib/usage.js";
@@ -73,6 +74,21 @@ app.use(authMiddleware());
 // Always 200 (Railway's deploy check only needs the server up); "database" says whether Postgres answers.
 app.get("/healthz", async (_req, res) => res.json({ ok: true, database: pool ? await ping(pool) : "files (no DATABASE_URL)" }));
 app.use(express.json({ limit: "1mb" }));
+// The voice-detection model and runtime (copied in by `npm run build`): sent gzipped when the browser
+// accepts it (the runtime is 15 MB raw, under 4 MB gzipped), and cached for a day.
+const VAD_TYPES = { ".wasm": "application/wasm", ".mjs": "text/javascript", ".onnx": "application/octet-stream" };
+app.get("/build/vad/:file", (req, res, next) => {
+  const file = path.basename(req.params.file);
+  const type = VAD_TYPES[path.extname(file)];
+  if (!type) return next();
+  const full = path.join(here, "public", "build", "vad", file);
+  const gz = /\bgzip\b/.test(req.headers["accept-encoding"] || "") && fsSync.existsSync(full + ".gz");
+  res.setHeader("Cache-Control", "public, max-age=86400");
+  res.setHeader("Vary", "Accept-Encoding");
+  if (gz) res.setHeader("Content-Encoding", "gzip");
+  res.type(type);
+  res.sendFile(gz ? full + ".gz" : full, (err) => err && !res.headersSent && next());
+});
 app.use(express.static(path.join(here, "public"), { extensions: ["html"] }));
 app.get("/talk/:id", (_req, res) => res.sendFile(path.join(here, "public", "talk.html")));
 app.get(["/people/new", "/people/:pid"], (_req, res) => res.sendFile(path.join(here, "public", "person.html")));
@@ -518,31 +534,43 @@ async function respond(res, clone, history, audioFile, req, tavusConversationId 
     const splitter = new SentenceSplitter();
     let reply = "";
 
-    const stream = anthropic.beta.messages.stream(
-      {
-        model: MODEL,
-        max_tokens: 1024,
-        betas: ["server-side-fallback-2026-07-01"],
-        fallbacks: "default",
-        output_config: { effort: "low" },
-        system: [{ type: "text", text: buildSystemPrompt(clone, self, lovedOne), cache_control: { type: "ephemeral" } }],
-        messages,
-      },
-      { signal: abort.signal },
-    );
-
-    for await (const event of stream) {
-      if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
-        if (!reply) {
-          mark("first words");
-          log("turn.firstWords", { ms: Date.now() - t0, model: MODEL });
+    // Fast mode (Opus 5.5 at up to 2.5x the output speed, at twice the price) unless CLAUDE_FAST=off.
+    // If the account can't use it, the turn is retried at normal speed and fast mode rests for 15 minutes.
+    const params = {
+      model: MODEL,
+      max_tokens: 1024,
+      betas: ["server-side-fallback-2026-07-01"],
+      fallbacks: "default",
+      output_config: { effort: "low" },
+      system: [{ type: "text", text: buildSystemPrompt(clone, self, lovedOne), cache_control: { type: "ephemeral" } }],
+      cache_control: { type: "ephemeral" }, // also cache the conversation so far, so later turns start sooner
+      messages,
+    };
+    let final;
+    for (let attempt = 0; ; attempt++) {
+      const fast = attempt === 0 && fastModeOn();
+      const stream = anthropic.beta.messages.stream(fast ? { ...params, speed: "fast" } : params, { signal: abort.signal });
+      try {
+        for await (const event of stream) {
+          if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
+            if (!reply) {
+              mark("first words");
+              log("turn.firstWords", { ms: Date.now() - t0, model: MODEL, fast });
+            }
+            reply += event.delta.text;
+            send({ type: "text", delta: event.delta.text });
+            for (const sentence of splitter.push(event.delta.text)) audioQueue.say(sentence);
+          }
         }
-        reply += event.delta.text;
-        send({ type: "text", delta: event.delta.text });
-        for (const sentence of splitter.push(event.delta.text)) audioQueue.say(sentence);
+        final = await stream.finalMessage();
+        break;
+      } catch (err) {
+        if (!fast || reply || abort.signal.aborted || ![400, 403, 404, 429].includes(err?.status)) throw err;
+        fastOffUntil = Date.now() + 15 * 60_000;
+        console.warn(`fast mode unavailable (${err.status}), using normal speed: ${String(err.message).slice(0, 200)}`);
+        log("turn.fastModeOff", { status: err.status, error: String(err.message).slice(0, 300) });
       }
     }
-    const final = await stream.finalMessage();
     usage.claude(final, who(clone), audioFile ? "turn" : "greet");
     if (final.stop_reason === "refusal") {
       const fallbackLine = `I'm sorry, ${lovedOne ? lovedOneLabel(lovedOne) : clone.lovedOneName}, let's talk about something else.`;
@@ -582,6 +610,9 @@ async function respond(res, clone, history, audioFile, req, tavusConversationId 
   clearTimeout(deadline);
   res.end();
 }
+
+let fastOffUntil = 0;
+const fastModeOn = () => process.env.CLAUDE_FAST !== "off" && Date.now() >= fastOffUntil;
 
 // Transcribes one recorded turn. Clips under ~0.4 s of audio are skipped (Scribe rejects them).
 // If Scribe can't process a clip (4xx other than auth/rate limit) we treat it as "nothing heard"
@@ -648,7 +679,14 @@ app.post("/api/people", async (req, res) => {
 app.get("/api/people/:pid", async (req, res) => {
   const p = req.person;
   const clones = (await store.list()).filter((c) => (p.ownerId ? c.ownerId === p.ownerId : isMine(req.user, c)));
-  res.json({ ...personSummary(p, clones), story: p.story, topics: TOPICS[p.kind] });
+  // Notes on recent calls live on the family member's own profile; a loved one's page shows theirs.
+  const self = p.kind === "self" ? p : await people.selfFor(p.ownerId ? { id: p.ownerId } : null, { create: false });
+  const loved = new Map((await people.lovedOnesFor(p.ownerId || null)).map((x) => [x.id, lovedOneLabel(x)]));
+  const callNotes = callNotesFor(self, p.kind === "self" ? null : p.id)
+    .slice(-20)
+    .reverse()
+    .map((n) => ({ at: n.at, text: n.text, with: loved.get(n.lovedOneId) || null }));
+  res.json({ ...personSummary(p, clones), story: p.story, topics: TOPICS[p.kind], callNotes });
 });
 
 app.patch("/api/people/:pid", async (req, res) => {
@@ -774,27 +812,75 @@ app.post("/api/clones/:id/links", async (req, res) => {
   res.json(await withPeople(publicClone(c), c));
 });
 
-// After a call: file what the loved one shared into their Life Story (in the background).
-// Body: { lovedOneId, transcript: [{ role: "user"|"assistant", content }] }
+// After a call: file what was said into both Life Stories (the loved one's, and your own, which every
+// AI version of you shares) and keep a short note on the call, so the next one picks up from it.
+// Runs from the server's own call log, so it doesn't depend on the browser: when the call page reports
+// the end of a call, and every few minutes for calls that just went quiet (tab closed, phone locked).
+// A call is learned again if it carried on after that (only the new turns count, so nothing is filed twice).
+// Body (from the call page, still accepted): { callId }.
 app.post("/api/clones/:id/calls", async (req, res) => {
   res.status(202).json({ ok: true });
-  const { self, lovedOne } = await callPeople(req.clone, req.body?.lovedOneId);
-  const transcript = Array.isArray(req.body?.transcript) ? req.body.transcript : [];
-  if (!lovedOne || !config.hasAnthropic || transcript.filter((m) => m?.role === "user").length < 2) return;
-  try {
-    const { data, message } = await learnFromCall(anthropic, { model: MODEL, lovedOne, self, transcript });
-    if (message) usage.claude(message, who(req.clone), "memory");
-    let added = [];
-    const p = await people.patch(lovedOne.id, (x) => {
-      added = addEntries(x, (data.facts || []).map((f) => ({ ...f, topic: f.topic === "other" ? "calls" : f.topic })), "call");
-    });
-    if (added.length) console.log(`call ${req.clone.id}: filed ${added.length} new entries for ${lovedOneLabel(lovedOne)}`);
-    // Keep prompts compact: fold new entries into the summary once enough have piled up.
-    if (p && p.story.filter((e) => !p.summaryAt || e.at > p.summaryAt).length >= 25) await refreshSummary(p.id);
-  } catch (err) {
-    console.warn("learning from call failed", err.message);
-  }
+  if (req.body?.callId) setTimeout(() => learnCall(String(req.body.callId)), 5000);
 });
+
+const learning = new Set();
+async function learnCall(callId) {
+  if (learning.has(callId) || !config.hasAnthropic) return;
+  learning.add(callId);
+  try {
+    const call = await calls.get(callId);
+    if (!call) return;
+    const done = call.info?.learnedTurns || 0;
+    if (call.turns <= done) return;
+    const clone = await store.get(call.cloneId);
+    const transcript = await calls.transcript(callId);
+    // Mark first, so a failure doesn't retry forever; the error is kept on the call for the admin log.
+    await calls.setInfo(callId, { learnedTurns: call.turns, learnedAt: new Date().toISOString() });
+    if (!clone || !transcript.some((m) => m.role === "user")) return;
+    const result = await learnFrom(clone, call.lovedOneId, transcript, callId);
+    await calls.setInfo(callId, { learned: result });
+    calls.server(callId, clone, "call.learned", result);
+  } catch (err) {
+    console.warn(`learning from call ${callId.slice(0, 8)} failed`, err.message);
+    await calls.setInfo(callId, { learned: { error: String(err.message).slice(0, 300) } }).catch(() => {});
+  } finally {
+    learning.delete(callId);
+  }
+}
+
+async function learnFrom(clone, lovedOneId, transcript, callId) {
+  const { self, lovedOne } = await callPeople(clone, lovedOneId);
+  if (!lovedOne) return { skipped: "no loved one on this call" };
+  const { data, message } = await learnFromCall(anthropic, { model: MODEL, lovedOne, self, transcript });
+  if (message) usage.claude(message, who(clone), "memory");
+  const callTopic = (f) => ({ ...f, topic: f.topic === "other" ? "calls" : f.topic });
+  let lovedAdded = [];
+  let selfAdded = [];
+  const loved = await people.patch(lovedOne.id, (x) => {
+    lovedAdded = addEntries(x, (data.lovedOneFacts || []).map(callTopic), "call");
+  });
+  let me = null;
+  if (self) {
+    me = await people.patch(self.id, (x) => {
+      selfAdded = addEntries(x, (data.selfFacts || []).map(callTopic), "call");
+      const note = String(data.note || "").trim();
+      if (note) addCallNote(x, { callId, lovedOneId: lovedOne.id, cloneId: clone.id, at: new Date().toISOString(), text: note.slice(0, 1500) });
+    });
+  }
+  console.log(`call ${callId.slice(0, 8)}: filed ${lovedAdded.length} for ${lovedOneLabel(lovedOne)}, ${selfAdded.length} for ${self?.name || "self"}${data.note ? ", plus a call note" : ""}`);
+  // Keep prompts compact: fold new entries into the summary once enough have piled up.
+  for (const p of [loved, me]) if (p && p.story.filter((e) => !p.summaryAt || e.at > p.summaryAt).length >= 25) await refreshSummary(p.id);
+  return { lovedOne: lovedAdded.length, self: selfAdded.length, note: Boolean(data.note?.trim()) };
+}
+
+// Calls that went quiet a few minutes ago with turns not yet learned from.
+async function learnQuietCalls() {
+  const quietFor = 3 * 60_000;
+  for (const c of await calls.list({ limit: 200 })) {
+    const age = Date.now() - Date.parse(c.lastAt);
+    if (age > quietFor && age < 2 * 864e5 && c.turns > (c.info?.learnedTurns || 0)) await learnCall(c.id);
+  }
+}
 
 // Adds the profiles an AI version belongs to: whose personality, and which loved ones it's for.
 async function withPeople(pub, clone) {
@@ -869,8 +955,11 @@ await migrateToProfiles();
 app.post("/api/clones/:id/call-log", async (req, res) => {
   const { callId, meta, events } = req.body || {};
   if (!(await calls.ensure(callId, req.clone, meta || {}))) return res.status(400).json({ error: "Bad call id" });
-  await calls.add(callId, Array.isArray(events) ? events.slice(0, 500) : [], "browser");
+  const list = Array.isArray(events) ? events.slice(0, 500) : [];
+  await calls.add(callId, list, "browser");
   res.json({ ok: true });
+  // The call is over: file what was said (after a moment, so the last turn's server records are in).
+  if (list.some((e) => e?.type === "call.end")) setTimeout(() => learnCall(callId), 5000);
 });
 
 app.use("/api/admin", requireAdmin);
@@ -1270,6 +1359,7 @@ const sweep = () => sweepOldVideos(store).catch((err) => console.warn("video swe
 setTimeout(sweep, 10_000);
 setInterval(sweep, 3600 * 1000).unref();
 setInterval(() => usage.sweepCalls(), 60 * 1000).unref();
+setInterval(() => learnQuietCalls().catch((err) => console.warn("learning from quiet calls failed", err.message)), 5 * 60_000).unref();
 setInterval(() => calls.sweep().catch((err) => console.warn("call log sweep failed", err.message)), 3600 * 1000).unref();
 
 const server = app.listen(PORT, "0.0.0.0", () => {

@@ -136,7 +136,8 @@ Calls get both Life Stories in the prompt: the summary (rewritten after each tra
 | `lib/store.js` | AI versions, photos, and training videos (stored in 4 MB chunks, served with Range support) |
 | `public/create.html`, `public/create.js` | Capture wizard (guided talk-then-still recording, or upload) |
 | `public/shared/video.js` | Recording format choice, still-frame grab, audio extraction from an uploaded video |
-| `public/shared/recorder.js` | Microphone capture, voice detection, WAV encoding |
+| `public/shared/recorder.js` | Microphone capture, loudness-based voice detection (fallback), WAV encoding |
+| `client/vad.js` | Silero VAD voice detection (neural, WebAssembly) used on calls; assets copied by `scripts/copy-vad.mjs` |
 | `public/talk.html`, `client/talk.js` | Live call with one renderer per face (bundled by esbuild into `public/build/talk.js`) |
 
 ## API
@@ -164,7 +165,7 @@ Calls get both Life Stories in the prompt: the summary (rewritten after each tra
 | `POST /api/people/:pid/training/finish` | Rewrites the profile's summary from all its entries |
 | `POST /api/transcribe` | Multipart `audio` (+ `seconds`): a spoken training answer as text |
 | `POST /api/clones/:id/links` | JSON `{ lovedOneIds }`: which loved ones an AI version is for |
-| `POST /api/clones/:id/calls` | JSON `{ lovedOneId, transcript }` after a call: files new things the loved one shared |
+| `POST /api/clones/:id/calls` | JSON `{ callId }`: learn from that call now (normally automatic: on the call page's `call.end` log event, and a 5-minute sweep). Files what the loved one shared into their Life Story, what came up about you into yours, and a call note |
 | `GET /api/admin/spend` | Admin: metered spend per provider (today / 7 days / month, 30-day series, by AI version, by user) and live account status (ElevenLabs credits, Anam minutes, Anthropic bill with `ANTHROPIC_ADMIN_KEY`) |
 | `PUT /api/admin/spend/rates` | Admin: JSON `{ provider: { rate: number } }` sets the per-unit rates used to price metered usage |
 | `POST /api/clones/:id/session/ping`, `/session/end` | Call page heartbeat / end, JSON `{ meterId }`: meters face minutes for the Spending view |
