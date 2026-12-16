@@ -9,6 +9,7 @@ import fsSync from "node:fs";
 import crypto from "node:crypto";
 import path from "node:path";
 import Anthropic from "@anthropic-ai/sdk";
+import { getSetting, setSetting } from "./db.js";
 
 // Claude list prices, USD per million tokens (input, output, cache read, cache write).
 export const CLAUDE_PRICES = {
@@ -46,17 +47,32 @@ export const PROVIDERS = [
 const DAY = 86400000;
 
 export class Usage {
-  constructor(dataDir) {
+  // With a Postgres pool, events go to usage_events and rates to settings; otherwise files in DATA_DIR/usage.
+  constructor(dataDir, pool = null) {
+    this.pool = pool;
     this.dir = path.join(dataDir, "usage");
-    fsSync.mkdirSync(this.dir, { recursive: true });
+    if (!pool) fsSync.mkdirSync(this.dir, { recursive: true });
     this.ratesFile = path.join(this.dir, "rates.json");
     this.calls = new Map(); // meterId -> open call session
+    this.writing = new Set(); // database inserts in flight
+  }
+  // Wait for recorded events to be saved (before reading them back, or before exiting).
+  async flush() {
+    while (this.writing.size) await Promise.allSettled([...this.writing]);
   }
 
   // ---------- Recording ----------
   record(provider, kind, units, ctx = {}, extra = {}) {
     if (!Number.isFinite(units) || units <= 0) return;
     const ev = { t: Date.now(), p: provider, k: kind, n: round(units, 4), ...owner(ctx), ...extra };
+    if (this.pool) {
+      const w = this.pool
+        .query("insert into usage_events (t, provider, clone_id, owner_id, data) values ($1, $2, $3, $4, $5)", [ev.t, ev.p, ev.clone || null, ev.owner || null, JSON.stringify(ev)])
+        .catch((err) => console.warn("usage record failed", err.message))
+        .finally(() => this.writing.delete(w));
+      this.writing.add(w);
+      return;
+    }
     const file = path.join(this.dir, `${monthKey(ev.t)}.jsonl`);
     try {
       fsSync.appendFileSync(file, JSON.stringify(ev) + "\n");
@@ -118,7 +134,7 @@ export class Usage {
   async rates() {
     let saved = {};
     try {
-      saved = JSON.parse(await fs.readFile(this.ratesFile, "utf8"));
+      saved = (this.pool ? await getSetting(this.pool, "rates") : JSON.parse(await fs.readFile(this.ratesFile, "utf8"))) || {};
     } catch {}
     const out = {};
     for (const [p, def] of Object.entries(DEFAULT_RATES)) out[p] = { ...def, ...pickNumbers(saved[p], def) };
@@ -127,12 +143,18 @@ export class Usage {
   async setRates(input) {
     const current = await this.rates();
     for (const [p, def] of Object.entries(DEFAULT_RATES)) current[p] = { ...current[p], ...pickNumbers(input?.[p], def) };
-    await fs.writeFile(this.ratesFile, JSON.stringify(current, null, 2));
+    if (this.pool) await setSetting(this.pool, "rates", current);
+    else await fs.writeFile(this.ratesFile, JSON.stringify(current, null, 2));
     return current;
   }
 
   // ---------- Reading ----------
   async events(sinceMs) {
+    if (this.pool) {
+      await this.flush();
+      const r = await this.pool.query("select data from usage_events where t >= $1 order by t", [sinceMs]);
+      return r.rows.map((x) => x.data);
+    }
     const out = [];
     const months = new Set();
     for (let t = startOfMonth(sinceMs); t <= Date.now(); t = nextMonth(t)) months.add(monthKey(t));

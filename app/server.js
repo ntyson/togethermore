@@ -15,6 +15,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import Anthropic from "@anthropic-ai/sdk";
 import { Store } from "./lib/store.js";
+import { connect } from "./lib/db.js";
+import { importFiles } from "./lib/import-files.js";
 import * as eleven from "./lib/elevenlabs.js";
 import * as simli from "./lib/simli.js";
 import * as anam from "./lib/anam.js";
@@ -45,12 +47,15 @@ const activeConversations = new Map(); // Tavus conversation_id -> clone id
 // How many AI versions a (non-admin) user may make. Each one costs a voice clone and face training.
 const MAX_PER_USER = Number(process.env.MAX_AI_VERSIONS_PER_USER) || 3;
 
-const store = new Store(DATA_DIR);
-const usage = new Usage(DATA_DIR);
+// Postgres when DATABASE_URL is set (Railway); otherwise JSON files in DATA_DIR (local development).
+const pool = process.env.DATABASE_URL ? await connect(process.env.DATABASE_URL) : null;
+const store = new Store(DATA_DIR, pool);
+const usage = new Usage(DATA_DIR, pool);
 const who = (clone) => ({ clone: clone?.id, owner: clone?.ownerId || null });
 await store.init();
-const people = new People(DATA_DIR);
+const people = new People(DATA_DIR, pool);
 await people.init();
+if (pool) await importFiles(pool, DATA_DIR, store, { videosInBackground: true });
 const anthropic = new Anthropic();
 const app = express();
 app.disable("x-powered-by");
@@ -104,16 +109,9 @@ const createUpload = multer({
 
 // The training video, for Tavus to download. Unguessable name, no password, expires after 48h.
 app.get("/media/:file", async (req, res) => {
-  const file = store.videoPath(req.params.file);
-  if (!file) return res.status(404).end();
-  try {
-    const st = await fs.stat(file);
-    if (Date.now() - st.mtimeMs > VIDEO_KEEP_DAYS * 24 * 3600 * 1000) return res.status(404).end();
-  } catch {
-    return res.status(404).end();
-  }
-  res.set("Cache-Control", "no-store");
-  res.sendFile(file);
+  const info = await store.videoInfo(req.params.file);
+  if (!info || Date.now() - info.createdMs > VIDEO_KEEP_DAYS * 24 * 3600 * 1000) return res.status(404).end();
+  await store.sendVideo(req.params.file, req, res);
 });
 
 // ---------- API ----------
@@ -145,9 +143,9 @@ app.get("/api/clones/:id", async (req, res) => {
 });
 
 app.get("/api/clones/:id/photo", async (req, res) => {
-  const file = await store.photoPath(req.params.id);
-  if (!file) return res.status(404).end();
-  res.sendFile(file);
+  const photo = await store.photo(req.params.id);
+  if (!photo) return res.status(404).end();
+  res.type(photo.mimetype).send(photo.buffer);
 });
 
 app.post(
@@ -245,6 +243,9 @@ app.post(
       };
       await store.save(clone, photo);
       res.status(201).json(publicClone(clone));
+      // Into the database for safekeeping. Tavus can start downloading meanwhile: until the copy is
+      // done, /media serves the local file.
+      if (keepVideo) store.keepVideo(video.filename).catch((err) => console.error("saving the training video failed", err));
       if (clone.faces.anam?.status === "creating") usage.record("anam", "avatar", 1, who(clone));
       if (clone.faces.tavus?.status === "creating") usage.record("tavus", "face", 1, who(clone));
 
@@ -273,8 +274,7 @@ app.post("/api/clones/:id/faces/tavus/retry", createUpload.single("video"), asyn
     if (!config.hasTavus) return res.status(503).json({ error: "TAVUS_API_KEY is not set on the server." });
     if (!canRetryTavus(clone, config)) return res.status(409).json({ error: "The HD face isn't in a state that can be retried." });
 
-    let file = clone.video?.file && store.videoPath(clone.video.file);
-    if (file) file = await fs.stat(file).then(() => file, () => null);
+    const file = clone.video?.file && (await store.videoInfo(clone.video.file));
     const w = Number(req.body?.videoWidth) || 0;
     const h = Number(req.body?.videoHeight) || 0;
     if (upload) {
@@ -295,6 +295,7 @@ app.post("/api/clones/:id/faces/tavus/retry", createUpload.single("video"), asyn
     });
     used = true;
     res.json(publicClone(updated));
+    if (upload) store.keepVideo(upload.filename).catch((err) => console.error("saving the training video failed", err));
     usage.record("tavus", "face", 1, who(updated));
     startTavusJob({ store, id: clone.id, label: `${clone.name}-${clone.id.slice(0, 8)}`, videoUrl: `${publicBase(req)}/media/${name}` }).catch((err) =>
       console.error("tavus retry failed", err),
@@ -900,10 +901,8 @@ function adminClone(c, owner) {
 
 // The training video, for admins to watch or download.
 app.get("/api/admin/clones/:id/video", async (req, res) => {
-  const file = req.clone.video?.file && store.videoPath(req.clone.video.file);
-  if (!file) return res.status(404).json({ error: "The training video is no longer kept (videos are kept 7 days)." });
-  res.set("Cache-Control", "no-store");
-  res.sendFile(file, (err) => err && !res.headersSent && res.status(404).json({ error: "Video not found." }));
+  const sent = req.clone.video?.file && (await store.sendVideo(req.clone.video.file, req, res));
+  if (!sent) res.status(404).json({ error: "The training video is no longer kept (videos are kept 7 days)." });
 });
 
 // Give an AI version to a user (e.g. ones made before sign-in existed). Body: { userId } or { userId: null }.
@@ -1190,7 +1189,7 @@ const server = app.listen(PORT, "0.0.0.0", () => {
   console.log(`  Anam (quick face): ${config.hasAnam ? `ok (${anam.AVATAR_MODEL})` : "not set"}`);
   console.log(`  Tavus (HD face): ${config.hasTavus ? "ok (phoenix-4.5)" : "not set"}`);
   console.log(`  Simli: ${config.hasSimli ? (useSimliForNewClones ? "ok" : "ok (existing clones only)") : "not set"}`);
-  console.log(`  Data: ${DATA_DIR}`);
+  console.log(`  Data: ${pool ? "Postgres (DATABASE_URL)" : `files in ${DATA_DIR} (set DATABASE_URL to use Postgres)`}`);
   console.log(`  Sign-in: ${AUTH_MODE}${AUTH_MODE === "clerk" ? ` (${ADMIN_EMAILS.size} admin email${ADMIN_EMAILS.size === 1 ? "" : "s"})` : AUTH_MODE === "open" ? " (no sign-in: local development only)" : ""}`);
 });
 
@@ -1200,7 +1199,8 @@ for (const signal of ["SIGTERM", "SIGINT"]) {
   process.once(signal, () => {
     console.log(`${signal} received: shutting down cleanly`);
     usage.endAllCalls();
-    server.close(() => process.exit(0));
+    const done = () => usage.flush().then(() => pool?.end()).catch(() => {}).finally(() => process.exit(0));
+    server.close(done);
     server.closeIdleConnections?.();
     setTimeout(() => process.exit(0), 3000).unref();
   });

@@ -8,8 +8,6 @@
 // Simli (legacy) > voice only. The voice (ElevenLabs) and the conversation (Claude) never change.
 import * as anam from "./anam.js";
 import * as tavus from "./tavus.js";
-import fs from "node:fs/promises";
-import path from "node:path";
 
 const STALE_MS = 10 * 60 * 1000; // a job still "creating" after this was lost to a restart
 const TAVUS_POLL_MS = 30 * 1000;
@@ -112,20 +110,10 @@ export async function refreshFaces({ store, clone, config }) {
 // video reused), then deleted by sweepOldVideos. Deleting an AI version deletes its video at once.
 export const VIDEO_KEEP_DAYS = 7;
 export async function sweepOldVideos(store) {
-  const cutoff = Date.now() - VIDEO_KEEP_DAYS * 24 * 3600 * 1000;
-  let removed = 0;
-  for (const name of await fs.readdir(store.uploadsDir).catch(() => [])) {
-    const file = path.join(store.uploadsDir, name);
-    const st = await fs.stat(file).catch(() => null);
-    if (st?.isFile() && st.mtimeMs < cutoff) {
-      await fs.rm(file, { force: true });
-      removed++;
-    }
-  }
+  const removed = await store.sweepVideos(Date.now() - VIDEO_KEEP_DAYS * 24 * 3600 * 1000);
   for (const c of await store.list()) {
     if (!c.video?.file) continue;
-    const exists = await fs.stat(store.videoPath(c.video.file) || "").then(() => true, () => false);
-    if (!exists) await store.patch(c.id, (x) => (x.video = { ...x.video, file: null, removedAt: now() }));
+    if (!(await store.videoInfo(c.video.file))) await store.patch(c.id, (x) => (x.video = { ...x.video, file: null, removedAt: now() }));
   }
   if (removed) console.log(`deleted ${removed} training video(s) older than ${VIDEO_KEEP_DAYS} days`);
 }

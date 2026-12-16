@@ -64,8 +64,11 @@ from `localhost`. Set `PUBLIC_URL` to a public tunnel URL if you want to test th
 2. In the new service, go to **Settings → Source → Root Directory** and set it to `/app`. Railway then uses `app/railway.json`,
    which builds the browser bundle, starts the server and health-checks `/healthz`.
 3. Under **Variables**, add `ANTHROPIC_API_KEY`, `ELEVENLABS_API_KEY`, `ANAM_API_KEY`, `TAVUS_API_KEY`,
-   `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `ADMIN_EMAILS` and `DATA_DIR=/data`. (See "Accounts and admins" below.)
-4. **Right-click the service → Attach volume**, mounted at `/data`, so AI versions (and training videos waiting for Tavus) survive redeploys.
+   `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `ADMIN_EMAILS` and `DATABASE_URL`. (See "Accounts and admins" below.)
+4. **Add a Postgres database** to the project (New → Database → PostgreSQL) and give this service
+   `DATABASE_URL=${{Postgres.DATABASE_URL}}`. Everything is stored there: AI versions, profiles, photos, training videos,
+   the spend log and settings. Tables are created at startup. Without `DATABASE_URL` (local dev) data is kept as files
+   in `DATA_DIR`; files from an older install are imported into Postgres once, on the first start with it.
 5. Under **Settings → Networking**, click **Generate Domain**. The server builds the video link for Tavus from Railway's
    `RAILWAY_PUBLIC_DOMAIN`. Set `PUBLIC_URL` if you use a custom domain.
 
@@ -99,12 +102,12 @@ Calls get both Life Stories in the prompt: the summary (rewritten after each tra
 `/admin` → **Spending** shows what each AI service is costing:
 
 - **Metered usage.** The server records every paid call as it happens (`lib/usage.js`, one line per event in
-  `DATA_DIR/usage/YYYY-MM.jsonl`): Claude tokens per model, ElevenLabs speech characters, transcription seconds and voice
+  the `usage_events` table): Claude tokens per model, ElevenLabs speech characters, transcription seconds and voice
   clones, Anam / Tavus / Simli face minutes (the call page sends a heartbeat every minute and an end signal; a call
   whose heartbeat stops is closed after 3 minutes), Anam avatars and Tavus face trainings. Shown for today, 7 days and
   this month, as a 30-day chart, and by AI version and by user.
 - **Rates.** Claude is priced at Anthropic's list prices per model. The other services depend on your plan, so their
-  per-unit rates (and monthly plan fees) are editable on the page and stored in `DATA_DIR/usage/rates.json`. The
+  per-unit rates (and monthly plan fees) are editable on the page and stored in the `settings` table. The
   defaults are only starting points. Changing a rate re-prices the history.
 - **Live account status.** ElevenLabs credits used and left, the reset date and the next invoice (the API key needs the
   user-read permission). Anam minutes and sessions this month, from its sessions API. The actual Anthropic bill for the
@@ -127,7 +130,9 @@ Calls get both Life Stories in the prompt: the summary (rewritten after each tra
 | `lib/elevenlabs.js` | Voice clone, streaming TTS (PCM 16 kHz), speech-to-text, delete voice |
 | `lib/persona.js` | System prompt for the AI version |
 | `lib/sentences.js` | Splits Claude's stream into sentences for low-latency speech |
-| `lib/store.js` | File storage under `DATA_DIR`: `clones/<id>.json` + photo, `uploads/` training videos; locked read-modify-write |
+| `lib/db.js` | Postgres connection and schema; JSON-document tables with row-locked read-modify-write (file fallback without `DATABASE_URL`) |
+| `lib/import-files.js` | One-time import of the old `DATA_DIR` files into Postgres |
+| `lib/store.js` | AI versions, photos, and training videos (stored in 4 MB chunks, served with Range support) |
 | `public/create.html`, `public/create.js` | Capture wizard (guided talk-then-still recording, or upload) |
 | `public/shared/video.js` | Recording format choice, still-frame grab, audio extraction from an uploaded video |
 | `public/shared/recorder.js` | Microphone capture, voice detection, WAV encoding |
