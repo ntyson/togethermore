@@ -110,6 +110,11 @@ new deploy starts is normal: Railway is stopping the old container.
 
 - The marketing site is live on Railway from `main`.
 - The demo is live on Railway. Voice and Claude are confirmed working there.
+- **Debugging a call:** open `/api/clones/<id>/selftest` on the demo. It runs voice → speech-to-text → Claude on their own and
+  prints which step fails and why. The call page also shows the reason in small print when a turn isn't understood.
+- **HD face failed** (e.g. Tavus billing)? The call page shows **Retry HD face**. It reuses the kept training video, or asks
+  for it again if it was already deleted. Videos are now kept after a failure and deleted once HD is ready.
+- The call page has a **Quick / HD** toggle on the video that switches faces live.
 - **The Anam and Tavus face integrations have not yet been run against the real APIs.** They were built from the docs and
   tested with mocks. The first real run should check:
   - an Anam avatar gets created and the call shows it lip-syncing

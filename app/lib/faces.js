@@ -46,24 +46,31 @@ export function startFaceJobs({ store, clone, still, videoUrl }) {
     );
   }
 
-  if (clone.faces?.tavus?.status === "creating") {
-    jobs.push(
-      tavus
-        .createFace({ name: label, videoUrl })
-        .then((face) =>
-          store.patch(id, (c) => {
-            c.faces.tavus = { status: "training", faceId: face.face_id, startedAt: c.faces.tavus.startedAt, checkedAt: null };
-          }),
-        )
-        .catch((err) =>
-          store.patch(id, (c) => {
-            c.faces.tavus = { status: "failed", error: message(err) };
-          }),
-        )
-        .finally(() => cleanupVideoIfDone(store, id)),
-    );
-  }
+  if (clone.faces?.tavus?.status === "creating") jobs.push(startTavusJob({ store, id, label, videoUrl }));
   return Promise.allSettled(jobs);
+}
+
+// Send the training video to Tavus. Used at creation and by "Retry HD face".
+export function startTavusJob({ store, id, label, videoUrl }) {
+  return tavus
+    .createFace({ name: label, videoUrl })
+    .then((face) =>
+      store.patch(id, (c) => {
+        c.faces.tavus = { status: "training", faceId: face.face_id, startedAt: c.faces.tavus.startedAt, checkedAt: null };
+      }),
+    )
+    .catch((err) =>
+      store.patch(id, (c) => {
+        c.faces.tavus = { status: "failed", error: message(err) };
+      }),
+    )
+    .finally(() => cleanupVideoIfDone(store, id));
+}
+
+// The HD face can be retried after a failure (e.g. a billing problem on the Tavus account).
+export function canRetryTavus(clone, config) {
+  const t = clone.faces?.tavus;
+  return Boolean(config.hasTavus && t && (t.status === "failed" || (t.status === "preview" && t.tuningFailed)));
 }
 
 // Poll Tavus (throttled) and mark jobs lost to a restart as failed. Returns the fresh clone.
@@ -74,7 +81,7 @@ export async function refreshFaces({ store, clone, config }) {
   if (stale(f.anam) || stale(f.tavus)) {
     clone = await store.patch(clone.id, (c) => {
       for (const k of ["anam", "tavus"]) {
-        if (stale(c.faces[k])) c.faces[k] = { status: "failed", error: "Interrupted by a server restart. Create the AI version again to retry." };
+        if (stale(c.faces[k])) c.faces[k] = { status: "failed", error: "Interrupted by a server restart." };
       }
     });
     await cleanupVideoIfDone(store, clone.id);
@@ -107,7 +114,9 @@ async function cleanupVideoIfDone(store, id) {
   const c = await store.get(id);
   if (!c?.video?.file) return;
   const t = c.faces?.tavus;
-  const done = !t || t.status === "off" || t.status === "failed" || t.status === "ready" || t.tuningFailed;
+  // Keep the video after a failure so "Retry HD face" can reuse it; it's deleted once HD is ready
+  // (or with the AI version).
+  const done = !t || t.status === "off" || t.status === "ready";
   if (!done) return;
   await store.removeVideo(c.video.file);
   await store.patch(id, (x) => {

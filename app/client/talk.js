@@ -11,6 +11,7 @@ import { SimliClient, LogLevel } from "simli-client";
 import { createClient as createAnamClient, AnamEvent } from "@anam-ai/js-sdk";
 import Daily from "@daily-co/daily-js";
 import { Mic, VoiceDetector } from "../public/shared/recorder.js";
+import { inspectVideoFile } from "../public/shared/video.js";
 
 const id = location.pathname.split("/").pop();
 const $ = (s) => document.getElementById(s);
@@ -261,7 +262,12 @@ function renderProgress(changed = false) {
   el.progress.hidden = !rows.length;
   el.progress.querySelector("div").innerHTML = rows
     .map(([name, [dot, text]]) => `<p class="small"><span class="dot dot--${dot}"></span> <b>${name}:</b> ${esc(text)}</p>`)
-    .join("");
+    .join("") +
+    (clone.canRetryHd
+      ? `<div style="display:grid;gap:6px"><button class="btn btn--ghost" type="button" id="retryHd" style="justify-self:start">Retry HD face</button>
+         <input type="file" id="retryHdFile" accept="video/mp4,video/webm,video/quicktime" hidden />
+         <small class="muted" id="retryHdNote">Fixed the problem (for example billing on the Tavus account)? This sends the training video to Tavus again.</small></div>`
+      : "");
 
   // Face picker: "best available" plus each ready option, for side-by-side comparison.
   const keep = el.faceSelect.value;
@@ -272,6 +278,57 @@ function renderProgress(changed = false) {
   if ([...el.faceSelect.options].some((o) => o.value === keep)) el.faceSelect.value = keep;
   if (changed && inCall) el.notes.textContent = `A better face is ready: ${options[0]?.label}. Switch to it with the toggle on the video.`;
   renderFaceToggle();
+}
+
+// "Retry HD face": reuses the training video if the server still has it, otherwise asks for it again.
+el.progress.addEventListener("click", (e) => {
+  if (e.target.id !== "retryHd") return;
+  if (e.target.dataset.pick) $("retryHdFile").click();
+  else retryHd();
+});
+el.progress.addEventListener("change", (e) => {
+  if (e.target.id === "retryHdFile" && e.target.files[0]) retryHd(e.target.files[0]);
+});
+async function retryHd(file = null) {
+  const button = $("retryHd");
+  const note = $("retryHdNote");
+  button.disabled = true;
+  const body = new FormData();
+  try {
+    if (file) {
+      note.textContent = "Checking the video…";
+      const info = await inspectVideoFile(file).catch(() => null);
+      if (info && Math.min(info.width, info.height) < 1080) throw new Error(`That video is ${Math.min(info.width, info.height)}p. The HD face needs 1080p or higher.`);
+      body.append("video", file);
+      if (info) {
+        body.append("videoWidth", info.width);
+        body.append("videoHeight", info.height);
+      }
+    }
+    const json = await new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", `/api/clones/${id}/faces/tavus/retry`);
+      xhr.responseType = "json";
+      xhr.upload.onprogress = (ev) => file && ev.lengthComputable && (note.textContent = `Uploading… ${Math.round((ev.loaded / ev.total) * 100)}%`);
+      xhr.onload = () => resolve({ ok: xhr.status < 300, data: xhr.response || {} });
+      xhr.onerror = () => reject(new Error("Upload failed. Check your connection and try again."));
+      xhr.send(body);
+    });
+    if (!json.ok && json.data.needVideo) {
+      note.textContent = `${json.data.error} Use the same video you recorded (1080p or higher).`;
+      button.disabled = false;
+      button.textContent = "Choose the training video";
+      button.dataset.pick = "1";
+      return;
+    }
+    if (!json.ok) throw new Error(json.data.error || "Retry failed.");
+    clone = json.data;
+    renderProgress();
+    schedulePoll();
+  } catch (err) {
+    note.textContent = err.message;
+    button.disabled = false;
+  }
 }
 
 // Quick / HD toggle on the video. Shown once more than one real face can be used.
@@ -470,7 +527,10 @@ async function runTurn(kind, wav) {
         throw new Error(msg.error);
       } else if (msg.type === "done") {
         face?.endTurn();
-        if (msg.empty && wav) missed = true;
+        if (msg.empty && wav) {
+          missed = true;
+          if (msg.reason) el.notes.textContent = `Didn't catch that: ${msg.reason}`;
+        }
         if (!msg.empty) {
           if (userText) history.push({ role: "user", content: userText });
           if (reply.trim()) history.push({ role: "assistant", content: reply.trim() });

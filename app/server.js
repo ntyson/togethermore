@@ -19,7 +19,7 @@ import * as eleven from "./lib/elevenlabs.js";
 import * as simli from "./lib/simli.js";
 import * as anam from "./lib/anam.js";
 import * as tavus from "./lib/tavus.js";
-import { initialFaces, startFaceJobs, refreshFaces, availableFaces, pickFace, faceSummary } from "./lib/faces.js";
+import { initialFaces, startFaceJobs, startTavusJob, canRetryTavus, refreshFaces, availableFaces, pickFace, faceSummary } from "./lib/faces.js";
 import { buildSystemPrompt } from "./lib/persona.js";
 import { SentenceSplitter } from "./lib/sentences.js";
 
@@ -208,6 +208,51 @@ app.post(
   },
 );
 
+// Retry the HD face, e.g. after a Tavus billing problem. Reuses the kept training video, or takes
+// a new upload of it (older AI versions deleted the video when Tavus failed).
+app.post("/api/clones/:id/faces/tavus/retry", createUpload.single("video"), async (req, res) => {
+  const upload = req.file;
+  let used = false;
+  try {
+    const clone = await store.get(req.params.id);
+    if (!clone) return res.status(404).json({ error: "Not found" });
+    if (!config.hasTavus) return res.status(503).json({ error: "TAVUS_API_KEY is not set on the server." });
+    if (!canRetryTavus(clone, config)) return res.status(409).json({ error: "The HD face isn't in a state that can be retried." });
+
+    let file = clone.video?.file && store.videoPath(clone.video.file);
+    if (file) file = await fs.stat(file).then(() => file, () => null);
+    const w = Number(req.body?.videoWidth) || 0;
+    const h = Number(req.body?.videoHeight) || 0;
+    if (upload) {
+      const shortSide = Math.min(w, h);
+      if (shortSide && shortSide < 1080) return res.status(400).json({ error: `That video is ${shortSide}p. The HD face needs 1080p or higher.` });
+    } else if (!file) {
+      return res.status(400).json({ needVideo: true, error: "The training video is no longer on the server. Choose it again to retry." });
+    }
+
+    const t = clone.faces.tavus;
+    if (t.palId) await tavus.deletePal(t.palId).catch(() => {});
+    if (t.faceId) await tavus.deleteFace(t.faceId).catch(() => {});
+    const name = upload ? upload.filename : clone.video.file;
+    if (!upload) await fs.utimes(file, new Date(), new Date()); // keep the media link fresh
+    const updated = await store.patch(clone.id, (c) => {
+      if (upload && c.video?.file && c.video.file !== upload.filename) store.removeVideo(c.video.file).catch(() => {});
+      if (upload) c.video = { file: upload.filename, width: w || null, height: h || null, bytes: upload.size, mimetype: upload.mimetype };
+      c.faces.tavus = { status: "creating", startedAt: new Date().toISOString(), retried: (t.retried || 0) + 1 };
+    });
+    used = true;
+    res.json(publicClone(updated));
+    startTavusJob({ store, id: clone.id, label: `${clone.name}-${clone.id.slice(0, 8)}`, videoUrl: `${publicBase(req)}/media/${name}` }).catch((err) =>
+      console.error("tavus retry failed", err),
+    );
+  } catch (err) {
+    console.error("tavus retry failed", err);
+    if (!res.headersSent) res.status(502).json({ error: friendlyError(err) });
+  } finally {
+    if (upload && !used) await fs.rm(upload.path, { force: true });
+  }
+});
+
 app.delete("/api/clones/:id", async (req, res) => {
   const clone = await store.get(req.params.id);
   if (!clone) return res.status(404).json({ error: "Not found" });
@@ -306,7 +351,7 @@ async function respond(res, clone, history, audioFile, req, tavusConversationId 
   const send = (obj) => res.write(JSON.stringify(obj) + "\n");
 
   const abort = new AbortController();
-  req.on("close", () => {
+  res.on("close", () => {
     if (!res.writableEnded) abort.abort();
   });
 
@@ -317,12 +362,12 @@ async function respond(res, clone, history, audioFile, req, tavusConversationId 
     const messages = [...history];
     if (audioFile) {
       const t0 = Date.now();
-      const text = await transcribeTurn(audioFile, abort.signal);
+      const { text, reason } = await transcribeTurn(audioFile, abort.signal);
       send({ type: "transcript", text, ms: Date.now() - t0 });
       if (!text || /^[([].*[)\]]$/.test(text)) {
         // Nothing usable was heard (a cough, background noise, a clip too short to transcribe).
-        // That's not an error: just keep listening.
-        send({ type: "done", empty: true });
+        // That's not an error: just keep listening. The reason is shown in small print on the call page.
+        send({ type: "done", empty: true, reason: reason || (text ? `Only heard ${text}` : "Speech-to-text heard no words.") });
         return res.end();
       }
       messages.push({ role: "user", content: text });
@@ -391,23 +436,81 @@ async function respond(res, clone, history, audioFile, req, tavusConversationId 
 // rather than failing the call; a 5xx or network error is retried once.
 const MIN_TURN_BYTES = 44 + 16000 * 2 * 0.4; // 16 kHz mono 16-bit WAV
 async function transcribeTurn(audioFile, signal) {
-  if (audioFile.buffer.length < MIN_TURN_BYTES) return "";
+  if (audioFile.buffer.length < MIN_TURN_BYTES) return { text: "", reason: "The clip was too short." };
   const args = { audio: audioFile.buffer, filename: audioFile.originalname || "turn.wav", mimetype: audioFile.mimetype, signal };
   for (let attempt = 1; ; attempt++) {
     try {
-      return (await eleven.transcribe(args)).trim();
+      return { text: (await eleven.transcribe(args)).trim() };
     } catch (err) {
       if (signal.aborted) throw err;
       const status = Number(/\((\d{3})\)/.exec(err.message)?.[1]) || 0;
       if (status >= 400 && status < 500 && ![401, 403, 429].includes(status)) {
         console.warn(`transcription skipped (${audioFile.buffer.length} bytes): ${err.message}`);
-        return "";
+        return { text: "", reason: err.message };
       }
       if (attempt >= 2 || [401, 403].includes(status)) throw err;
       console.warn(`transcription retry: ${err.message}`);
       await new Promise((r) => setTimeout(r, 400));
     }
   }
+}
+
+// Self-test: open /api/clones/<id>/selftest in the browser. Runs each step of a call turn on its own
+// (voice -> speech-to-text -> Claude) and says exactly which one fails and why.
+app.get("/api/clones/:id/selftest", async (req, res) => {
+  const clone = await store.get(req.params.id);
+  if (!clone) return res.status(404).type("text").send("AI version not found.");
+  const lines = [];
+  const step = async (name, fn) => {
+    const t0 = Date.now();
+    try {
+      const detail = await fn();
+      lines.push(`OK    ${name} (${Date.now() - t0} ms)${detail ? `: ${detail}` : ""}`);
+      return true;
+    } catch (err) {
+      lines.push(`FAIL  ${name} (${Date.now() - t0} ms): ${friendlyError(err)}`);
+      return false;
+    }
+  };
+  let pcm = null;
+  await step("Cloned voice (ElevenLabs text-to-speech)", async () => {
+    const parts = [];
+    for await (const chunk of eleven.streamSpeech({ voiceId: clone.voiceId, text: "Hello, this is a quick test of the call system." })) parts.push(chunk);
+    pcm = Buffer.concat(parts);
+    if (!pcm.length) throw new Error("No audio came back.");
+    return `${(pcm.length / 32000).toFixed(1)} s of audio`;
+  });
+  if (pcm) {
+    await step("Speech-to-text (ElevenLabs Scribe), on that audio", async () => {
+      const wav = pcmToWav(pcm, 16000);
+      const text = await eleven.transcribe({ audio: wav, filename: "selftest.wav", mimetype: "audio/wav" });
+      if (!text.trim()) throw new Error("It returned no words.");
+      return `heard "${text.trim()}"`;
+    });
+  } else lines.push("SKIP  Speech-to-text (needs the voice step to work)");
+  await step(`Conversation (Claude ${MODEL})`, async () => {
+    const msg = await anthropic.beta.messages.stream({
+      model: MODEL,
+      max_tokens: 60,
+      betas: ["server-side-fallback-2026-07-01"],
+      fallbacks: "default",
+      output_config: { effort: "low" },
+      system: [{ type: "text", text: buildSystemPrompt(clone), cache_control: { type: "ephemeral" } }],
+      messages: [{ role: "user", content: "Hi, it's me. How are you today?" }],
+    }).finalMessage();
+    const text = msg.content.filter((b) => b.type === "text").map((b) => b.text).join("").trim();
+    if (!text) throw new Error(`No reply (stop reason: ${msg.stop_reason}).`);
+    return `"${text.slice(0, 120)}"`;
+  });
+  res.type("text").send(`TogetherMore self-test for ${clone.name}\n\n${lines.join("\n")}\n`);
+});
+
+function pcmToWav(pcm, rate) {
+  const h = Buffer.alloc(44);
+  h.write("RIFF", 0); h.writeUInt32LE(36 + pcm.length, 4); h.write("WAVE", 8); h.write("fmt ", 12);
+  h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(rate, 24);
+  h.writeUInt32LE(rate * 2, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write("data", 36); h.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([h, pcm]);
 }
 
 // Runs TTS requests concurrently but emits their audio strictly in sentence order.
@@ -516,6 +619,7 @@ function publicClone(c) {
     standInFaceId: c.standInFaceId,
     face: { status: c.face?.status, queuePosition: c.face?.queuePosition ?? null, error: c.face?.error || null },
     faces: faceSummary(c),
+    canRetryHd: canRetryTavus(c, config),
     available: availableFaces(c, config),
     createdAt: c.createdAt,
     photoUrl: `/api/clones/${c.id}/photo`,
