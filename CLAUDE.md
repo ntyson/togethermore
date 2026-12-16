@@ -94,7 +94,8 @@ new deploy starts is normal: Railway is stopping the old container.
 ## Working rules
 
 - **Never** put API keys in code, commits or chat. They're Railway variables only.
-- Develop on a `claude/...` branch. Push to `main` only when the user says so, because that deploys to production.
+- Develop on a `claude/...` branch. **Standing instruction from the user: once a fix or feature is done and tested, merge it into `main` and push without asking** (this deploys to production).
+  Still never push secrets, and say in the reply what went live.
 - Don't create pull requests unless asked.
 - The demo has **no automated test suite**. We test with the real server pointed at local mock APIs via
   `ELEVENLABS_BASE_URL`, `ANTHROPIC_BASE_URL`, `TAVUS_BASE_URL` and `ANAM_BASE_URL`, plus headless Chromium
