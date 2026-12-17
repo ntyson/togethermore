@@ -153,6 +153,7 @@ Calls get both Life Stories in the prompt: the summary (rewritten after each tra
 | `POST /api/clones/:id/session` | JSON `{ face?: "tavus" \| "anam" \| "simli" \| "voice" }`. Returns a Tavus room, an Anam token, a Simli token, or voice-only |
 | `POST /api/clones/:id/session/end` | JSON `{ conversationId }`: ends a Tavus conversation |
 | `POST /api/clones/:id/greet` | Opening line, streamed. JSON `{ tavusConversationId? }` |
+| `GET /api/dashboard` | Everything the home dashboard shows, in one response: you, loved ones (with last call), AI versions (voice / quick face / HD face state, calls, video kept until), recent calls with notes, numbers. Re-checks faces still being made (at most 2 s) |
 | `POST /api/clones/:id/turn` | Multipart `audio` (WAV) + `history` (JSON) + optional `tavusConversationId`. Streams NDJSON: `transcript`, `text`, `sentence`, `audio` (`pcm` base64, or just `bytes` when the audio went to Tavus), `done`, `error` |
 | `GET /api/clones/:id/selftest` | Plain-text check of voice → speech-to-text → Claude for this AI version |
 | `POST /api/clones/:id/faces/tavus/retry` | Retry a failed HD face (optional multipart `video` if the kept one is gone) |

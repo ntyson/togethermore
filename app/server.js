@@ -151,6 +151,74 @@ app.get("/api/me", async (req, res) => {
   res.json({ ...req.user, mode: AUTH_MODE, aiVersions: mine, maxAiVersions: req.user.isAdmin ? null : MAX_PER_USER });
 });
 
+// Everything the home dashboard shows, in one request: you, your loved ones, your AI versions with
+// the state of each part (voice, quick face, HD face), recent calls with their notes, and a few numbers.
+// Faces still being made are checked with their provider, but never for long: the page asks again
+// every 20 seconds while anything is in progress.
+app.get("/api/dashboard", async (req, res) => {
+  const owner = ownerOf(req.user);
+  const [self, lovedOnes, all] = await Promise.all([people.selfFor(owner), people.lovedOnesFor(owner?.id || null), store.list()]);
+  let mine = all.filter((c) => isMine(req.user, c));
+  const busy = (c) => ["creating", "training", "preview"].includes(c.faces?.tavus?.status) || c.faces?.anam?.status === "creating" || ["pending", "processing"].includes(c.face?.status);
+  if (mine.some(busy)) {
+    const fresh = await Promise.race([
+      Promise.all(mine.map((c) => (busy(c) ? refreshAll(c).catch(() => c) : c))),
+      new Promise((r) => setTimeout(() => r(null), 2000)),
+    ]);
+    if (fresh) mine = fresh;
+  }
+  const recent = await calls.list(req.user.local ? { limit: 200 } : { ownerId: req.user.id, limit: 200 });
+  const notes = new Map((self?.callNotes || []).map((n) => [n.callId, n]));
+  const lovedLabel = new Map(lovedOnes.map((p) => [p.id, lovedOneLabel(p)]));
+  const cloneName = new Map(all.map((c) => [c.id, c.name]));
+  const minutes = (c) => (Number.isFinite(c.info?.seconds) ? c.info.seconds / 60 : Math.max(0, (Date.parse(c.lastAt) - Date.parse(c.startedAt)) / 60000));
+  // Only calls where someone actually talked (the greeting alone doesn't count).
+  const real = recent
+    .filter((c) => c.turns > 1)
+    .map((c) => ({
+      id: c.id,
+      at: c.startedAt,
+      minutes: Math.round(minutes(c) * 10) / 10,
+      turns: c.turns - 1,
+      cloneId: c.cloneId,
+      cloneName: cloneName.get(c.cloneId) || c.info?.cloneName || "AI version",
+      lovedOneId: c.lovedOneId,
+      lovedOne: lovedLabel.get(c.lovedOneId) || c.info?.lovedOne || null,
+      note: notes.get(c.id)?.text || null,
+    }));
+  const week = Date.now() - 7 * 864e5;
+  const thisWeek = real.filter((c) => Date.parse(c.at) > week);
+  const lastCallWith = (pid) => real.find((c) => c.lovedOneId === pid) || null;
+  const lastCallTo = (cid) => real.find((c) => c.cloneId === cid) || null;
+  const videoUntil = (c) => (c.video?.file && c.createdAt ? new Date(Date.parse(c.createdAt) + VIDEO_KEEP_DAYS * 864e5).toISOString() : null);
+  const missing = (p) => TOPICS[p.kind].filter(([id]) => id !== "calls" && id !== "other" && !coverage(p)[id]).map(([id, label]) => ({ id, label }));
+  const count = mine.length;
+  res.set("Cache-Control", "no-store");
+  res.json({
+    me: { id: req.user.id, name: req.user.name, email: req.user.email, isAdmin: req.user.isAdmin, mode: AUTH_MODE, aiVersions: count, maxAiVersions: req.user.isAdmin ? null : MAX_PER_USER },
+    self: self ? { ...personSummary(self, mine), missing: missing(self) } : null,
+    lovedOnes: lovedOnes.map((p) => ({ ...personSummary(p, mine), missing: missing(p), lastCall: lastCallWith(p.id), calls: real.filter((c) => c.lovedOneId === p.id).length })),
+    clones: await Promise.all(
+      mine.map(async (c) => ({
+        ...(await withPeople(publicClone(c), c)),
+        voiceReady: Boolean(c.voiceId),
+        videoKeptUntil: videoUntil(c),
+        lastCall: lastCallTo(c.id),
+        calls: real.filter((x) => x.cloneId === c.id).length,
+        inProgress: busy(c),
+      })),
+    ),
+    calls: real.slice(0, 8),
+    stats: {
+      calls: real.length,
+      callsThisWeek: thisWeek.length,
+      minutesThisWeek: Math.round(thisWeek.reduce((n, c) => n + c.minutes, 0)),
+      entries: (self?.story.length || 0) + lovedOnes.reduce((n, p) => n + p.story.length, 0),
+    },
+    services: req.user.isAdmin ? { anthropic: config.hasAnthropic, eleven: config.hasEleven, anam: config.hasAnam, tavus: config.hasTavus, simli: config.hasSimli } : null,
+  });
+});
+
 // The signed-in user's own AI versions. (With the shared password there are no accounts, so it's all of them.)
 const isMine = (user, c) => (user.local ? true : c.ownerId === user.id);
 app.get("/api/clones", async (req, res) => {
@@ -168,6 +236,8 @@ app.get("/api/clones/:id", async (req, res) => {
 app.get("/api/clones/:id/photo", async (req, res) => {
   const photo = await store.photo(req.params.id);
   if (!photo) return res.status(404).end();
+  // Photos don't change once made: let the browser keep them (private: it's behind sign-in).
+  res.set("Cache-Control", "private, max-age=86400");
   res.type(photo.mimetype).send(photo.buffer);
 });
 
@@ -654,7 +724,7 @@ app.get("/api/people", async (req, res) => {
 
 function personSummary(p, clones = []) {
   const linked = p.kind === "self" ? clones.filter((c) => c.selfId === p.id) : clones.filter((c) => (c.lovedOneIds || []).includes(p.id));
-  const { story, ...rest } = p;
+  const { story, callNotes, ...rest } = p;
   return {
     ...rest,
     label: p.kind === "lovedOne" ? lovedOneLabel(p) : p.name || "You",

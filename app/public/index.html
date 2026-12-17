@@ -2,138 +2,127 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>TogetherMore demo</title>
+  <title>Home — TogetherMore</title>
+  <!-- Ask for the dashboard straight away (with the sign-in cookie, if it's still fresh), before any script loads. -->
+  <script>window.__dash = fetch("/api/dashboard", { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null), () => null);</script>
+  <link rel="modulepreload" href="/build/home.js">
   <link rel="icon" href="/images/favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Urbanist:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/styles.css">
   <style>
-    .hero { padding: 40px 0 28px; display: grid; gap: 14px; max-width: 720px; }
-    .hero h1 { font-size: clamp(36px, 5vw, 56px); }
-    .list { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px; padding-bottom: 60px; }
-    .clone { display: grid; gap: 12px; text-decoration: none; padding: 14px; }
-    .clone img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 14px; background: var(--ink-2); }
-    .clone h3 { font-size: 20px; }
-    .clone:hover { border-color: rgba(255,255,255,.3); }
-    .setup { display: grid; gap: 8px; margin-bottom: 24px; }
-    .how { list-style: none; padding: 0; margin: 6px 0 0; display: grid; gap: 8px; }
-    .how li { display: flex; gap: 12px; align-items: center; color: var(--muted); }
-    .how b { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--grad-btn); color: #fff; font-size: 13px; flex: none; }
-    .sec { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 26px 0 14px; flex-wrap: wrap; }
-    .sec h2 { font-size: 22px; }
-    .people { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
-    .person { display: grid; gap: 14px; align-content: start; }
-    .person h3 { font-size: 22px; }
-    .person .row { display: flex; gap: 8px; flex-wrap: wrap; }
-    .avs { display: grid; gap: 8px; }
-    .av { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 14px; background: rgba(255,255,255,.04); border: 1px solid var(--line); text-decoration: none; }
-    .av img { width: 40px; height: 40px; border-radius: 10px; object-fit: cover; background: var(--ink-2); }
-    .av span { flex: 1; font-weight: 600; }
-    .grow { display: grid; gap: 6px; }
-    .grow small { color: var(--muted-2); }
-    .person--add { place-items: center; text-align: center; min-height: 200px; border-style: dashed; text-decoration: none; }
+    main { display: grid; gap: 22px; padding: 8px 0 70px; }
+    .greet { display: flex; justify-content: space-between; align-items: end; gap: 16px; flex-wrap: wrap; padding-top: 8px; }
+    .greet h1 { font-size: clamp(30px, 4.4vw, 44px); }
+    .greet p { margin-top: 8px; }
+
+    /* The one thing to do next */
+    .next { position: relative; display: grid; grid-template-columns: auto 1fr auto; gap: 20px; align-items: center; padding: 24px 26px;
+      border-radius: var(--radius); background: linear-gradient(var(--ink), var(--ink)) padding-box, var(--grad) border-box; border: 1.5px solid transparent; }
+    .next .ico { width: 54px; height: 54px; border-radius: 16px; display: grid; place-items: center; background: var(--grad-btn); font-size: 26px; }
+    .next h2 { font-size: 24px; }
+    .next p { margin-top: 6px; }
+    .next .acts { display: flex; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+    .next .eyebrow { font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--muted-2); margin-bottom: 4px; }
+    @media (max-width: 760px) { .next { grid-template-columns: 1fr; } .next .ico { display: none; } .next .acts { justify-content: flex-start; } }
+
+    /* Setup checklist */
+    .steps { display: grid; gap: 14px; }
+    .steps ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+    .steps li { display: grid; gap: 8px; align-content: start; padding: 14px; border-radius: 14px; background: rgba(255,255,255,.03); border: 1px solid var(--line); font-size: 14px; color: var(--muted); }
+    .steps li b { color: var(--white); font-size: 15px; }
+    .steps li i { font-style: normal; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 700; border: 1px solid var(--line); color: var(--muted); }
+    .steps li.done i { background: var(--ok); border-color: var(--ok); color: #062b16; }
+    .steps li.now { border-color: rgba(138,95,208,.7); background: rgba(138,95,208,.1); }
+    .steps li.now i { background: var(--grad-btn); border-color: transparent; color: #fff; }
+    @media (max-width: 860px) { .steps ol { grid-template-columns: 1fr 1fr; } }
+    @media (max-width: 560px) {
+      .steps ol { grid-template-columns: 1fr; gap: 6px; }
+      .steps li { grid-template-columns: 26px 1fr; column-gap: 12px; row-gap: 0; padding: 10px 12px; }
+      .steps li i { grid-row: span 2; align-self: center; }
+    }
+    .head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .head h2 { font-size: 22px; }
+
+    /* Numbers */
+    .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+    .stat { padding: 16px 18px; border-radius: 16px; background: rgba(255,255,255,.04); border: 1px solid var(--line); display: grid; gap: 2px; }
+    .stat b { font-size: 28px; font-weight: 700; letter-spacing: -.02em; }
+    .stat span { color: var(--muted); font-size: 14px; }
+    @media (max-width: 760px) { .stats { grid-template-columns: 1fr 1fr; } }
+
+    /* Two columns */
+    .cols { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 22px; align-items: start; }
+    .col { display: grid; gap: 22px; align-content: start; }
+    @media (max-width: 960px) { .cols { grid-template-columns: 1fr; } }
+    section.block { display: grid; gap: 14px; }
+    .cards { display: grid; gap: 14px; }
+
+    .who { display: flex; gap: 14px; align-items: center; }
+    .initial { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 20px; background: var(--grad-btn); flex: none; }
+    .who h3 { font-size: 22px; }
+    .card.person { display: grid; gap: 16px; }
+
+    .callrow { display: flex; align-items: center; gap: 12px; padding: 10px; border-radius: 16px; background: rgba(255,255,255,.05); border: 1px solid var(--line); }
+    .callrow img, .clonecard img { border-radius: 12px; object-fit: cover; background: var(--ink-2); flex: none; }
+    .callrow .grow1 { flex: 1; min-width: 0; display: grid; gap: 2px; }
+    .callrow .grow1 b { font-size: 16px; }
+    .btn--call { padding: 11px 20px; }
+    .btn--call::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: #9ff5c4; box-shadow: 0 0 0 3px rgba(159,245,196,.25); }
+
+    .last { display: grid; gap: 6px; padding: 12px 14px; border-radius: 14px; border-left: 3px solid rgba(138,95,208,.8); background: rgba(138,95,208,.08); font-size: 15px; }
+    .last small { color: var(--muted-2); font-size: 13px; }
+    .story { display: grid; gap: 8px; }
+    .story .top2 { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; color: var(--muted); }
+    .story .top2 b { color: var(--white); font-weight: 600; }
+    .gaps { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: 13px; color: var(--muted-2); }
+    .gaps a { padding: 4px 10px; border-radius: 999px; border: 1px dashed var(--line); text-decoration: none; color: var(--muted); }
+    .gaps a:hover { border-color: rgba(255,255,255,.35); color: #fff; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; }
+
+    .clonecard { display: grid; grid-template-columns: 112px 1fr; gap: 10px 18px; align-items: start; }
+    .clonecard img { grid-row: span 2; }
+    .clonecard .parts { grid-column: 2; }
+    .clonecard img { width: 112px; height: 112px; }
+    .clonecard h3 { font-size: 22px; }
+    .parts { display: grid; gap: 8px; margin: 4px 0 2px; }
+    .part { display: grid; grid-template-columns: 112px 1fr; gap: 10px; font-size: 14px; align-items: start; }
+    .part > span:first-child { color: var(--muted-2); }
+    .part .st { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+    .part .st .dot { position: relative; top: -1px; }
+    .part em { font-style: normal; color: var(--muted-2); }
+    .bar { height: 5px; border-radius: 99px; background: rgba(255,255,255,.08); overflow: hidden; width: 120px; display: inline-block; }
+    .bar > span { display: block; height: 100%; background: var(--grad-btn); }
+    @media (max-width: 560px) { .clonecard { grid-template-columns: 72px 1fr; gap: 14px; } .clonecard img { width: 72px; height: 72px; grid-row: auto; }
+      .clonecard .parts { grid-column: 1 / -1; } .part { grid-template-columns: 96px 1fr; } }
+
+    .feed { display: grid; gap: 0; }
+    .feed .item { display: grid; gap: 4px; padding: 14px 0; border-top: 1px solid var(--line); }
+    .feed .item:first-child { border-top: 0; padding-top: 0; }
+    .feed .item p { font-size: 15px; }
+    .feed .meta { font-size: 13px; color: var(--muted-2); }
+    .tips { margin: 0; padding-left: 18px; display: grid; gap: 8px; color: var(--muted); font-size: 15px; }
+    .empty { text-align: center; padding: 30px 20px; display: grid; gap: 10px; justify-items: center; border-style: dashed; }
+
+    /* Loading placeholders */
+    .sk { border-radius: 14px; background: linear-gradient(90deg, rgba(255,255,255,.04), rgba(255,255,255,.09), rgba(255,255,255,.04)); background-size: 200% 100%; animation: sk 1.2s infinite linear; }
+    @keyframes sk { to { background-position: -200% 0; } }
+    .updated { font-size: 13px; color: var(--muted-2); }
   </style>
 </head>
 <body>
   <div class="wrap">
     <header class="top">
-      <a href="/"><img src="/images/logo.svg" alt="TogetherMore"></a>
+      <a href="/"><img src="/images/logo.svg" alt="TogetherMore" width="150" height="38"></a>
       <div id="account"></div>
     </header>
-    <section class="hero">
-      <h1>Stay close to <span class="gradient-text">the people you love.</span></h1>
-      <p class="muted">Start with the person you're doing this for. Then make your AI version, and keep adding to both of your life stories over time.</p>
-      <ol class="how">
-        <li><b>1</b> Add a loved one: a short profile of Mom, Dad, your husband…</li>
-        <li><b>2</b> Make your AI version: one short video of you.</li>
-        <li><b>3</b> Keep training: answer a few questions now and then, and calls get richer.</li>
-      </ol>
-    </section>
-    <div class="setup" id="setup"></div>
-
-    <div class="sec"><h2>Your loved ones</h2><a class="btn btn--ghost btn--sm" href="/people/new">+ Add a loved one</a></div>
-    <div class="people" id="lovedOnes"><p class="muted">Loading…</p></div>
-
-    <div class="sec"><h2>You</h2></div>
-    <div class="people" id="self"></div>
-
-    <div class="sec"><h2>Your AI versions</h2><span class="muted small" id="quota"></span></div>
-    <div class="list" id="list"><p class="muted">Loading…</p></div>
+    <main id="main" aria-busy="true">
+      <div class="greet"><div><div class="sk" style="height:44px;width:min(420px,80vw)"></div><div class="sk" style="height:18px;width:min(300px,60vw);margin-top:12px"></div></div></div>
+      <div class="sk" style="height:118px;border-radius:20px"></div>
+      <div class="cols"><div class="col"><div class="sk" style="height:260px;border-radius:20px"></div><div class="sk" style="height:220px;border-radius:20px"></div></div>
+        <div class="col"><div class="sk" style="height:240px;border-radius:20px"></div><div class="sk" style="height:180px;border-radius:20px"></div></div></div>
+    </main>
   </div>
-  <script type="module">
-    import { startAuth } from "/build/auth.js";
-    const me = await startAuth();
-    const atLimit = me.maxAiVersions && me.aiVersions >= me.maxAiVersions;
-    if (me.maxAiVersions) document.getElementById("quota").textContent = atLimit ? `You've made ${me.aiVersions} of ${me.maxAiVersions}. Delete one to make another.` : `${me.aiVersions} of ${me.maxAiVersions} used`;
-    const cfg = await fetch("/api/config").then((r) => r.json());
-    const setup = document.getElementById("setup");
-    const missing = [];
-    if (!cfg.hasAnthropic) missing.push("ANTHROPIC_API_KEY (conversation)");
-    if (!cfg.hasEleven) missing.push("ELEVENLABS_API_KEY (voice clone, speech, transcription)");
-    if (!me.isAdmin) missing.length = 0; // setup notices are for admins
-    if (missing.length) setup.innerHTML = `<div class="notice notice--bad">The server is missing: ${missing.join(", ")}. Add them as environment variables and restart.</div>`;
-    if (!me.isAdmin) {}
-    else if (!cfg.hasAnam && !cfg.hasTavus && !cfg.hasSimli) setup.insertAdjacentHTML("beforeend", `<div class="notice">No face provider is set (ANAM_API_KEY / TAVUS_API_KEY), so calls run in voice-only mode with a photo.</div>`);
-    else if (!cfg.hasAnam) setup.insertAdjacentHTML("beforeend", `<div class="notice">ANAM_API_KEY isn't set, so there's no quick face while the HD face trains.</div>`);
-    else if (!cfg.hasTavus) setup.insertAdjacentHTML("beforeend", `<div class="notice">TAVUS_API_KEY isn't set, so AI versions only get the quick face (no HD face).</div>`);
-
-    const [clones, people] = await Promise.all([fetch("/api/clones").then((r) => r.json()), fetch("/api/people").then((r) => r.json())]);
-    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-    const faceLabel = (c) => {
-      const t = c.faces?.tavus?.status;
-      const a = c.faces?.anam?.status;
-      if (t === "ready") return ["ok", "HD face ready"];
-      if (a === "ready" && ["creating", "training", "preview"].includes(t)) return ["warn", "Quick face ready · HD training"];
-      if (a === "ready") return ["ok", "Quick face ready"];
-      if (t === "preview") return ["warn", "HD preview (watermarked) · training"];
-      if (a === "creating" || t === "creating" || t === "training") return ["warn", "Face being made"];
-      const f = c.face || {};
-      return ({ completed: ["ok", "Own face ready"], pending: ["warn", "Face in queue"], processing: ["warn", "Face building"], failed: ["bad", "Face failed"] })[f.status] || ["", "Voice only"];
-    };
-    // How full a Life Story is: share of topics with at least one entry.
-    const grow = (p) => {
-      const ids = Object.keys(p.coverage).filter((t) => t !== "calls" && t !== "other");
-      const filled = ids.filter((t) => p.coverage[t] > 0).length;
-      return `<div class="grow"><div class="meter"><span style="width:${Math.round((filled / ids.length) * 100)}%"></span></div>
-        <small>Life Story: ${p.entries} ${p.entries === 1 ? "entry" : "entries"} · ${filled} of ${ids.length} topics started</small></div>`;
-    };
-
-    const L = people.lovedOnes;
-    document.getElementById("lovedOnes").innerHTML = L.map((p) => {
-      const avs = p.aiVersions.map((a) => `<a class="av" href="/talk/${a.id}?for=${p.id}"><img src="${a.photoUrl}" alt=""><span>${esc(a.name)}</span><span class="btn btn--brand btn--sm" style="flex:none">Call</span></a>`).join("");
-      const make = !p.aiVersions.length
-        ? clones.length
-          ? `<a class="btn btn--light btn--sm" href="/people/${p.id}#ai">Choose an AI version for ${esc(p.label)}</a>`
-          : atLimit ? "" : `<a class="btn btn--light btn--sm" href="/create?for=${p.id}">Make your AI version for ${esc(p.label)} →</a>`
-        : "";
-      return `<div class="card person">
-        <div><h3>${esc(p.label)}</h3><p class="muted small">${esc([p.name && p.name !== p.label ? p.name : "", p.relationship ? `your ${p.relationship}` : ""].filter(Boolean).join(", "))}</p></div>
-        ${grow(p)}
-        ${avs ? `<div class="avs">${avs}</div>` : ""}
-        <div class="row">${make}<a class="btn btn--ghost btn--sm" href="/people/${p.id}/train">Train ${esc(p.label)}'s story</a><a class="btn btn--ghost btn--sm" href="/people/${p.id}">Profile</a></div>
-      </div>`;
-    }).join("") + `<a class="card person person--add" href="/people/new"><div><h3>+ Add a loved one</h3><p class="muted small">Mom, Dad, a husband or wife, a grandparent…<br>Just the basics. It takes a minute.</p></div></a>`;
-
-    const S = people.self;
-    document.getElementById("self").innerHTML = `<div class="card person">
-      <div><h3>${esc(S.name || "Your profile")}</h3><p class="muted small">Your personality and memories. Every AI version you make speaks from this.</p></div>
-      ${grow(S)}
-      <div class="row"><a class="btn btn--brand btn--sm" href="/people/${S.id}/train">Train your story</a><a class="btn btn--ghost btn--sm" href="/people/${S.id}">Profile</a></div>
-    </div>`;
-
-    const list = document.getElementById("list");
-    const newAi = atLimit ? "" : L.length
-      ? `<a class="card person person--add" href="/create${L.length === 1 ? `?for=${L[0].id}` : ""}"><div><h3>+ New AI version</h3><p class="muted small">One short video of you.</p></div></a>`
-      : `<div class="card person person--add"><div><h3>Add a loved one first</h3><p class="muted small">Every AI version is made for someone.</p><a class="btn btn--brand btn--sm" href="/people/new?then=create" style="margin-top:10px">Add a loved one →</a></div></div>`;
-    list.innerHTML = clones.map((c) => {
-      const [dot, label] = faceLabel(c);
-      const forWho = c.lovedOnes?.length ? c.lovedOnes.map((p) => p.label).join(", ") : "nobody yet";
-      return `<a class="card clone" href="/talk/${c.id}">
-        <img src="${c.photoUrl}" alt="">
-        <div><h3>${esc(c.name)}</h3><p class="muted small">For ${esc(forWho)}</p></div>
-        <span class="chip"><span class="dot dot--${dot}"></span>${label}</span>
-      </a>`;
-    }).join("") + newAi;
-  </script>
+  <script type="module" src="/build/home.js"></script>
 </body>
 </html>
