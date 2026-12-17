@@ -29,7 +29,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 ON CONFLICT (email_key) DO UPDATE SET
   email = EXCLUDED.email, name = EXCLUDED.name, care_name = EXCLUDED.care_name, care_age = EXCLUDED.care_age,
   help = EXCLUDED.help, updated_at = now(), submissions = waitlist.submissions + 1
-RETURNING id, (xmax = 0) AS created, status`;
+RETURNING id, (xmax = 0) AS created`;
 
 export function startWaitlist() {
   const forwardNote = FORWARD_URL ? `also forwarded to ${new URL(FORWARD_URL).host}` : "not forwarded";
@@ -104,11 +104,10 @@ export async function handleWaitlist(req, res) {
         signup.email, signup.email.toLowerCase(), signup.name, signup.careName, signup.careAge, signup.help,
         signup.source, ...UTM.map((k) => signup[k]), signup.referrer, signup.landingPage,
       ]);
-      const { id, created, status } = rows[0];
+      const { id, created } = rows[0];
       console.log(`waitlist: ${created ? "new signup" : "repeat signup"} #${id}`);
       if (created && countCache.value !== null) countCache.value += 1;
-      // id: so the beta offer that follows can refer to this signup. member: they've already paid for the beta.
-      send(res, 200, { success: true, id: String(id), member: status === "beta" });
+      send(res, 200, { success: true, id: String(id) });
       if (FORWARD_URL) {
         forward(signup).then(
           (r) => {

@@ -75,8 +75,9 @@
     loops.forEach(function (v) { if (reduceMotion) v.removeAttribute("autoplay"); vio.observe(v); });
   }
 
-  /* ---------- Live site settings: signup count and beta pricing (from /api/site, edited in /admin) ---------- */
-  // window.tmSite resolves to the settings, or null when the server can't say (the static page still works).
+  /* ---------- Live signup count (GET /api/waitlist/count) ---------- */
+  // Social proof: the real number of waitlist signups, never made up. Both the "Join N families" line and the founding
+  // counter stay hidden until the count reaches cfg.showCountFrom. Without a server the page simply leaves them hidden.
   var counter = document.querySelector("[data-counter]");
   var proof = document.querySelector("[data-proof]");
   function showCounter(n, total) {
@@ -89,64 +90,22 @@
     var bar = counter.querySelector("[data-counter-bar]");
     requestAnimationFrame(function () { setTimeout(function () { bar.style.width = (claimed / total) * 100 + "%"; }, 200); });
   }
+  var threshold = cfg.showCountFrom || 0;
   if (typeof cfg.spotsClaimed === "number" && cfg.spotsClaimed >= 0) showCounter(cfg.spotsClaimed);
-
-  window.tmSite = !window.fetch ? Promise.resolve(null) : fetch("/api/site")
-    .then(function (r) { return r.json().catch(function () { return null; }).then(function (d) { return r.ok ? d : null; }); })
-    .catch(function () { return null; });
-
-  // Founding mode (html.is-founding, the page's default): every button leads with the founding-member offer (the
-  // regular price struck through, the founding price, "or join the waitlist"). It's turned off when /admin closes the
-  // beta or every founding spot is taken; then the page offers the waitlist only. ?preview=founding keeps it on.
-  var previewFounding = /[?&]preview=founding\b/.test(location.search);
-  window.tmFounding = function () { return document.documentElement.classList.contains("is-founding"); };
-
-  window.tmSite.then(function (site) {
-    var founding = previewFounding || !site || Boolean(site.foundingOpen);
-    var spots = (site && site.foundingSpots) || cfg.foundingSpots || 1000;
-    document.querySelectorAll("[data-spots]").forEach(function (el) { el.textContent = spots.toLocaleString(); });
-    if (site) {
-      var threshold = site.showCountFrom || 0;
-      // Social proof: the real number of waitlist signups, hidden until it reaches the admin's threshold. Never made up.
-      if (proof && typeof site.count === "number" && site.count >= threshold) {
-        proof.querySelector("[data-proof-count]").textContent = site.count.toLocaleString();
-        proof.hidden = false;
-      }
-      // The founding counter counts paid founding members while the offer is open or once every spot is taken,
-      // and waitlist signups otherwise (then the founding 1,000 are simply the first 1,000 families on the list).
-      if (cfg.spotsClaimed === "auto") {
-        var members = (founding || site.spotsFull) && typeof site.foundingMembers === "number";
-        var claimed = members ? site.foundingMembers : site.count;
-        var kind = counter && counter.querySelector("[data-counter-kind]");
-        if (kind) kind.textContent = members ? "founding " : "";
-        if (typeof claimed === "number" && claimed >= threshold) showCounter(claimed, spots);
-      }
-    }
-    var faq = document.querySelector("[data-faq-cost]");
-    var faqStart = document.querySelector("[data-faq-start]");
-    if (!founding) {
-      document.documentElement.classList.remove("is-founding");
-      if (faq) faq.textContent = "Join the waitlist and we'll email you as soon as your spot opens, with our best price for founding families.";
-      if (faqStart) faqStart.textContent = "We're opening to families in stages. Join the waitlist and we'll email you as soon as your spot opens.";
-      return;
-    }
-    if (!site || !site.terms) return; // no server: the page's own default prices stay
-    var t = site.terms;
-    var cap = function (x) { return x ? x.charAt(0).toUpperCase() + x.slice(1) : x; };
-    var values = { locked: t.locked, regular: t.regular, first: t.first, lock: t.lock, "lock-cap": t.lockCap || cap(t.lock), headline: t.headline, terms: t.terms, free: t.free, "free-cap": cap(t.free) };
-    // Free months for founding members ("3 months free"): everything that mentions them hides when there are none.
-    document.querySelectorAll("[data-free-show]").forEach(function (el) { el.hidden = !t.freeMonths; });
-    document.querySelectorAll("[data-price]").forEach(function (el) {
-      var key = el.getAttribute("data-price");
-      if (key === "save") el.textContent = t.save || ""; // empty when there's no saving to show
-      else if (values[key]) el.textContent = values[key];
-    });
-    if (faq) faq.textContent = t.terms + " Not ready yet? Join the waitlist and decide later."; // the terms already start with "Founding member price:"
-    if (faqStart) faqStart.textContent = "The beta opens soon, and founding members get in first: we're letting families in over the next 30 days. Your membership starts the day you join" + (t.freeMonths ? ", and with " + t.free + " after your first month, your next payment is " + t.nextIn : "") + ". We'll email you as soon as you're in.";
-  });
-
-  if (/[?&]checkout=cancelled/.test(location.search)) {
-    setTimeout(function () { toast("No problem. You're still on the waitlist."); }, 600);
+  else if ((proof || cfg.spotsClaimed === "auto") && window.fetch) {
+    fetch("/api/waitlist/count")
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (!d || typeof d.count !== "number") return;
+        var count = d.count + (cfg.countBaseline || 0);
+        if (count < threshold) return;
+        if (proof) {
+          proof.querySelector("[data-proof-count]").textContent = count.toLocaleString();
+          proof.hidden = false;
+        }
+        if (cfg.spotsClaimed === "auto") showCounter(count);
+      })
+      .catch(function () {});
   }
 
   /* ---------- Modal helper (used by the waitlist form) ---------- */

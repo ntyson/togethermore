@@ -5,12 +5,10 @@
  * It sends one request at the end to this site's own POST /api/waitlist (waitlist.mjs saves it to the database):
  *   { name, email, careName, careAge, help (a-little|some|a-lot), website (honeypot), openedAt, source, attribution }
  * `source` is the button that opened the form; `attribution` holds the visit's utm_* tags, referrer and landing page.
- * Expects { success: true, id, member } on success, or { success: false, error?, fields?: { [name]: message } }.
- * Then, if the paid beta is open (/api/site; main.js puts the page in founding mode), it offers becoming a founding
- * member: paying the first month to lock in the price, right here. The card goes into Easy Pay Direct's secure card
- * field (card.js); we send its single-use token with their name and phone to POST /api/beta/checkout, which charges
- * the first month and answers with the welcome page's address. Saying no keeps them on the free waitlist. A button with data-intent="founding" opens the form as step 1 of 3, leading to that payment;
- * data-intent="waitlist" (the "join the waitlist free" links) keeps the plain waitlist wording, with the offer after.
+ * Expects { success: true, id } on success, or { success: false, error?, fields?: { [name]: message } }.
+ * Buttons with data-intent="founding" (every main button) use the founding-member wording and end with the founding
+ * price and "we'll email you a secure link to pay your first month" (there's no payment on this site); `source` tells
+ * founding signups apart. data-intent="waitlist" (the "or join the waitlist" links) keeps the plain waitlist wording.
  */
 (function () {
   "use strict";
@@ -31,22 +29,9 @@
   var steps = form.querySelectorAll("[data-step]");
   var stepNum = modalEl.querySelector("[data-step-num]");
   var stepper = modalEl.querySelector("[data-stepper]");
-  var stepTotal = modalEl.querySelector("[data-step-total]");
   var progress = modalEl.querySelector("[data-progress]");
   var careNameOut = modalEl.querySelector("[data-care-name]");
-  var offer = modalEl.querySelector("[data-offer]");
-  var payForm = modalEl.querySelector("[data-pay-form]");
-  var offerPay = modalEl.querySelector("[data-offer-pay]");
-  var cardEl = modalEl.querySelector("[data-card-field]");
-  var cardField = null; // Promise of the mounted card field (card.js)
-  var cardReady = null; // the card field once it has loaded
-  var payments = null; // /api/site → payments: EPD's script and publishable key
-  var paying = false;
-  var offerError = modalEl.querySelector("[data-offer-error]");
   var shareBox = modalEl.querySelector("[data-success-share]");
-  var offerSoon = modalEl.querySelector("[data-offer-soon]");
-  var offerSkipP = modalEl.querySelector(".offer__skip");
-  var lastSignup = null;
   var step2Title = modalEl.querySelector("[data-step2-title]");
   var endpoint = cfg.waitlistEndpoint || form.dataset.waitlistEndpoint;
   var STORAGE_KEY = "togethermore_waitlist_submitted"; // same key as the current site
@@ -57,7 +42,7 @@
   var openedAt = 0;
   var inFlight = false;
   var source = "direct";
-  var intent = "waitlist"; // "founding" when opened from a founding-member button while the offer is open
+  var intent = "founding"; // "waitlist" when opened from an "or join the waitlist" link
   var currentStep = 1;
   var track = window.tmTrack || function () {};
   var ctaSource = window.tmCtaSource || function () { return "direct"; };
@@ -69,10 +54,8 @@
       showPriorNotice();
       openedAt = Date.now();
       source = ctaSource(trigger);
-      var founding = window.tmFounding ? window.tmFounding() : false;
-      intent = founding && (!trigger || !trigger.getAttribute || trigger.getAttribute("data-intent") !== "waitlist") ? "founding" : "waitlist";
+      intent = trigger && trigger.getAttribute && trigger.getAttribute("data-intent") === "waitlist" ? "waitlist" : "founding";
       modalEl.classList.toggle("is-founding-intent", intent === "founding");
-      if (stepTotal) stepTotal.textContent = intent === "founding" ? "3" : "2";
       showStep(1, { focus: false });
       track("waitlist_open", { source: source, intent: intent });
     },
@@ -127,8 +110,7 @@
     steps.forEach(function (s) { s.hidden = String(s.dataset.step) !== String(n); });
     if (stepNum) stepNum.textContent = n;
     if (stepper) stepper.hidden = false;
-    var total = intent === "founding" ? 3 : 2;
-    if (progress) progress.style.width = Math.round((n / total) * 100) + "%";
+    if (progress) progress.style.width = Math.round((n / 2) * 100) + "%";
     if (n === 2 && notice) notice.hidden = true;
     if (opts.focus === false) return;
     requestAnimationFrame(function () {
@@ -206,7 +188,6 @@
     clearErrors();
     body.hidden = false;
     success.hidden = true;
-    if (offer) offer.hidden = true;
     if (shareBox) shareBox.hidden = false;
     setLoading(false);
     if (careNameOut) careNameOut.textContent = "their";
@@ -302,18 +283,16 @@
           return;
         }
         ok = true;
-        lastSignup = { id: r.json.id || "", email: data.email, name: data.name };
         savePrior(data.email);
         successEmails.forEach(function (el) { el.textContent = data.email; });
         var you = firstName(data.name);
-        if (r.json.member) modalEl.classList.remove("is-founding-intent"); // already a member: nothing to pay
-        var title = intent === "founding" && !r.json.member ? "Almost there" : "You're on the list";
+        var title = intent === "founding" ? "Thank you" : "You're on the list";
         if (successTitle) successTitle.textContent = you ? title + ", " + you + "." : title + ".";
         body.hidden = true;
         success.hidden = false;
+        if (progress) progress.style.width = "100%";
         if (successTitle) successTitle.focus({ preventScroll: true });
         track("waitlist_submit", { source: source, intent: intent, help: data.help });
-        if (!r.json.member) maybeOffer();
       })
       .catch(function () {
         if (submitError) submitError.textContent = "Network error. Please check your connection and try again.";
@@ -323,112 +302,6 @@
         submitBtn.classList.remove("is-loading");
         setTimeout(function () { setLoading(false); }, 1500);
       });
-  });
-
-  /* ---------- Beta offer: pay the first month to lock in the price, or stay on the free waitlist ---------- */
-  function maybeOffer() {
-    if (!offer || !window.tmSite) return;
-    window.tmSite.then(function (site) {
-      if (!(window.tmFounding && window.tmFounding()) || success.hidden) return;
-      // Until EPD is set up (betaOpen false) there's no card form: we email them a payment link instead.
-      var canPay = Boolean(site && site.betaOpen && site.payments && window.tmCardField);
-      payments = canPay ? site.payments : null;
-      offer.hidden = false;
-      if (payForm) payForm.hidden = !canPay;
-      if (offerSkipP) offerSkipP.hidden = !canPay;
-      if (offerSoon) offerSoon.hidden = canPay;
-      if (shareBox) shareBox.hidden = canPay;
-      if (offerError) offerError.textContent = "";
-      if (stepNum && intent === "founding") { stepNum.textContent = "3"; if (progress) progress.style.width = "100%"; }
-      track("beta_offer", { source: source, intent: intent, canPay: canPay });
-      if (canPay) {
-        var nameInput = payForm.elements.cardName;
-        if (!nameInput.value && lastSignup) nameInput.value = lastSignup.name;
-        mountCard();
-      }
-    });
-  }
-
-  function mountCard() {
-    if (!cardField) {
-      cardField = window.tmCardField(cardEl, payments);
-      cardField.then(function (field) {
-        cardReady = field;
-        field.onChange(function () { payError("card", ""); });
-      }, function (err) {
-        cardField = null;
-        cardReady = null;
-        cardEl.innerHTML = "";
-        payError("card", window.tmCardError(err));
-      });
-    }
-    return cardField;
-  }
-
-  function payError(name, message) {
-    var el = payForm.querySelector('[data-pay-error="' + name + '"]');
-    if (el) el.textContent = message || "";
-    var input = name === "card" ? cardEl : payForm.elements[name === "name" ? "cardName" : name];
-    if (input) input.classList.toggle("is-invalid", Boolean(message));
-    return Boolean(message);
-  }
-  function payErrors(fields) {
-    var any = false;
-    ["name", "phone", "card"].forEach(function (k) { if (payError(k, fields[k])) any = true; });
-    return any;
-  }
-  function payBusy(on) {
-    paying = on;
-    offerPay.disabled = on;
-    offerPay.classList.toggle("is-loading", on);
-  }
-  if (payForm) payForm.addEventListener("submit", function (e) {
-    e.preventDefault();
-    if (!lastSignup || paying || !payments) return;
-    if (offerError) offerError.textContent = "";
-    var name = payForm.elements.cardName.value.trim().replace(/\s+/g, " ");
-    var phone = payForm.elements.phone.value.trim();
-    var problems = {};
-    if (name.split(" ").length < 2) problems.name = "Please enter your first and last name, as they appear on your card.";
-    if (phone.replace(/\D/g, "").length < 10) problems.phone = "Please enter a mobile number we can reach you on, like (555) 123-4567.";
-    if (cardReady && cardReady.isEmpty()) problems.card = "Please enter your card number, expiry date and security code.";
-    if (payErrors(problems)) return;
-    payBusy(true);
-    track("beta_checkout", { source: source, intent: intent });
-    var cardProblem = function (err) {
-      payError("card", window.tmCardError(err));
-      throw null; // shown already
-    };
-    mountCard()
-      .then(function (field) { return field.token().catch(cardProblem); }, cardProblem)
-      .then(function (token) {
-        return fetch("/api/beta/checkout", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email: lastSignup.email, name: name, phone: phone, cardToken: token, waitlistId: lastSignup.id, source: source }),
-        });
-      })
-      .then(function (res) { return res.json().catch(function () { return {}; }).then(function (j) { return { ok: res.ok, json: j }; }); })
-      .then(function (r) {
-        if (r.ok && r.json.url) {
-          track("beta_paid", { source: source, intent: intent });
-          location.href = r.json.url;
-          return;
-        }
-        if (r.json.declined) track("beta_declined", { source: source, intent: intent });
-        if (!(r.json.fields && payErrors(r.json.fields)) && offerError) offerError.textContent = r.json.error || "Something went wrong. Please try again.";
-        payBusy(false);
-      })
-      .catch(function (err) {
-        if (err !== null && offerError) offerError.textContent = "Network error. Please check your connection and try again.";
-        payBusy(false);
-      });
-  });
-  var offerSkip = modalEl.querySelector("[data-offer-skip]");
-  if (offerSkip) offerSkip.addEventListener("click", function () {
-    offer.hidden = true;
-    if (shareBox) shareBox.hidden = false;
-    track("beta_skip", { source: source, intent: intent });
   });
 
   // Keep step 2's heading in sync if they go back and change the name.

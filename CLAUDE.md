@@ -15,7 +15,7 @@ Current goal: sign up the **first 1,000 families** (the "Founding 1,000" waitlis
 
 | Folder | What it is | Stack | Railway service |
 | --- | --- | --- | --- |
-| `/` (repo root, files in `public/`) | **Marketing + waitlist site**: the sales pitch for the Founding 1,000, the paid beta (Easy Pay Direct), accounts (Clerk) and `/admin` | Static landing page served by an Express server (`start.mjs` + `server/`); account pages bundled from `client/` by esbuild | Root Directory `/` |
+| `/` (repo root, files in `public/`) | **Marketing + waitlist site**: a static landing page selling the Founding 1,000, with a waitlist form | Static HTML/CSS/JS (no build step) served by a small Express server (`start.mjs` + `server/`) that saves signups to Postgres | Root Directory `/` |
 | `app/` | **Clone demo**: record a video, then have a live video call with the AI version | Node 20+, Express 5, ES modules; browser bundle built with esbuild | Root Directory `/app` |
 
 Both deploy from the **`main`** branch of GitHub `ntyson/togethermore`, as two services in the Railway project
@@ -28,36 +28,31 @@ integration. There is no Railway CLI or token in our dev sessions, so deploys on
   **verified** email is in `ADMIN_EMAILS` (comma-separated) are admins: they get `/admin` and can open any AI version.
   Without Clerk keys the demo falls back to the old shared browser password (`DEMO_PASSWORD`). With neither, there's no
   sign-in at all; that's for local development only.
-- Site: the Railway service for the repo root. Check its custom domain in Railway → Settings → Networking.
+- Site: the Railway service for the repo root ("front", at front.entersky.org). Check its custom domain in Railway →
+  Settings → Networking. The site has **no payments, sign-in or admin** (removed Dec 17, 2026, user: "strip the EPD, any
+  clerk, etc. This should just be a static landing page"). The old Easy Pay Direct checkout, Clerk accounts, `/welcome` and
+  `/admin` are in git history (last in commit 61022ac).
 
 ## Folder map
 
 ```
 /                         marketing site (see README.md)
-├── package.json          dependencies (express, serve-handler, pg, @clerk/*, esbuild); `npm run build` bundles client/
-├── start.mjs             site server (Express): /api/waitlist, /api/site, /api/beta/*, /api/epd/webhook, /api/admin/*, then public/
-├── railway.json          build (npm run build) + start command + health check "/"
+├── package.json          dependencies (express, serve-handler, pg); no build step
+├── start.mjs             site server (Express): POST /api/waitlist, GET /api/waitlist/count, then static files from public/
+├── railway.json          start command + health check "/"
 ├── server/
-│   ├── db.mjs            Postgres pool (same DATABASE_URL as the demo); site tables `waitlist`, `beta_members`, plus `settings` key 'site'
-│   ├── waitlist.mjs      checks signups, saves them to `waitlist`, forwards to the old waitlist API; live signup count
-│   ├── settings.mjs      admin-editable prices and page settings
-│   ├── terms.mjs         the price in plain words ("Founding member price: $499 a month for your first 12 months…"), also bundled into /admin's preview
-│   ├── epd.mjs           Easy Pay Direct API client (keys, idempotency keys, webhook signatures)
-│   ├── billing.mjs       founding members: card checkout, hourly billing check (starts EPD subscriptions after the free months), webhook, linking to a Clerk user, update card, cancel
-│   ├── auth.mjs          Clerk on the server (same app as the demo), ADMIN_EMAILS
-│   └── admin.mjs         /api/admin: settings, summary, waitlist and members (JSON or CSV)
-├── client/               browser code for /welcome, /admin, /sign-in (bundled into public/build/, not in git)
+│   ├── db.mjs            Postgres pool (same DATABASE_URL as the demo); the site's only table is `waitlist`
+│   └── waitlist.mjs      checks signups, saves them to `waitlist`, forwards to the old waitlist API; live signup count
 ├── public/
 │   ├── index.html        landing page: hero (tagline + live signup count), the problem (sourced figures), the answer,
-│   │                     how it works, trust, Founding 1,000 (beta price when open), FAQ, CTA; the form ends with the beta offer
-│   ├── welcome.html, admin.html, auth.html   account pages (/welcome after paying, /admin, /sign-in and /sign-up)
+│   │                     how it works, trust, Founding 1,000, FAQ, CTA. Prices are written into this file
 │   ├── terms.html, privacy.html   legal text (copied word for word from the original site; don't rewrite)
 │   ├── css/styles.css
-│   ├── js/config.js      ← editable settings: waitlist endpoint, founding counter (spotsClaimed), share text
-│   ├── js/main.js        nav, reveals, live count + beta prices from /api/site, modal helper, share links, analytics events
-│   ├── js/waitlist.js    two-step waitlist form (who it's for, then you) → POST /api/waitlist, then the beta offer: card form → POST /api/beta/checkout
-│   ├── js/card.js        EPD's secure card field (EPD Elements iframe); the card never reaches our server, only a one-time token
-│   └── images/, videos/, serve.json (page addresses, no directory listings, headers)
+│   ├── js/config.js      ← editable settings: waitlist endpoint, founding counter, when the live count shows
+│   │                     (showCountFrom, countBaseline), share text
+│   ├── js/main.js        nav, reveals, live count from /api/waitlist/count, modal helper, share links, analytics events
+│   ├── js/waitlist.js    two-step form (who it's for, then you) → POST /api/waitlist; founding or waitlist wording by button
+│   └── images/, videos/, serve.json (no directory listings, headers)
 └── app/                  clone demo (see app/README.md for full detail)
     ├── server.js         Express: API, video upload, face sessions, streaming turns (NDJSON)
     ├── railway.json      build bundle → start; health check /healthz
@@ -130,10 +125,10 @@ integration. There is no Railway CLI or token in our dev sessions, so deploys on
 | Service | Variables |
 | --- | --- |
 | Demo (`/app`) | `ANTHROPIC_API_KEY`, `ELEVENLABS_API_KEY`, `ANAM_API_KEY`, `TAVUS_API_KEY`, `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `ADMIN_EMAILS`, `DATABASE_URL=${{Postgres.DATABASE_URL}}` (optional: `DATA_DIR=/data`, `MAX_AI_VERSIONS_PER_USER`, `DEMO_PASSWORD` (used only without Clerk), `SIMLI_API_KEY`, `PUBLIC_URL`, `CLAUDE_MODEL`, `CLAUDE_FAST` (`off` to stop Claude fast mode), `ANAM_AVATAR_MODEL`, `ANTHROPIC_ADMIN_KEY` (an Admin API key, only so /admin → Spending can show the real Anthropic bill)) |
-| Site (`/`) | `DATABASE_URL=${{Postgres.DATABASE_URL}}` (the same database as the demo), `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `ADMIN_EMAILS` (same values as the demo), `EPD_SECRET_KEY`, `EPD_PUBLISHABLE_KEY`, `EPD_WEBHOOK_SECRET` (optional: `APP_URL`, `WAITLIST_FORWARD_URL`, `off` to stop forwarding to the old waitlist API; test-only: `EPD_API_BASE`, `EPD_JS_URL`, `BILLING_SWEEP_DELAY_MS`, `BILLING_SWEEP_EVERY_MS`) |
+| Site (`/`) | `DATABASE_URL=${{Postgres.DATABASE_URL}}` (the same database as the demo) (optional: `WAITLIST_FORWARD_URL`, `off` to stop forwarding to the old waitlist API). Leftover `CLERK_*`, `ADMIN_EMAILS`, `APP_URL` and `EPD_*` variables on the site service are unused and can be deleted |
 
-**Data lives in Postgres** (one Postgres service in the Railway project, shared: the site writes the `waitlist` and
-`beta_members` tables and `settings` key `site`, the demo the tables below; both get `DATABASE_URL` as a reference variable). Tables: `clones`, `people` (JSON documents in a `data` column, plus `owner_id` etc. for queries), `photos`,
+**Data lives in Postgres** (one Postgres service in the Railway project, shared: the site writes the `waitlist` table
+(the old paid beta's `beta_members` table and `settings` key `site` are left in place, unused), the demo the tables below; both get `DATABASE_URL` as a reference variable). Tables: `clones`, `people` (JSON documents in a `data` column, plus `owner_id` etc. for queries), `photos`,
 `videos` + `video_chunks` (training videos, kept 7 days), `usage_events`, `settings` (spend rates, import marker).
 On first start with Postgres, the old files in `DATA_DIR` were imported once (`lib/import-files.js`) and left on the
 volume as a backup. Uploads still land briefly in `DATA_DIR/uploads` before being copied into Postgres, so the volume
@@ -151,9 +146,8 @@ when it stops the old container on each deploy. Through npm, that showed up as a
 | Anam | Quick face (audio passthrough) | https://anam.ai/docs (index: `/docs/llms.txt`) |
 | Tavus | HD face (echo mode) | https://docs.tavus.io (index: `/llms.txt`, API: `/openapi.yaml`) |
 | Simli | Legacy face | https://docs.simli.com |
-| Postgres (Railway) | Site sign-ups (`waitlist`) and paid beta members (`beta_members`) | See README.md → Waitlist database |
-| Easy Pay Direct (EPD Commerce API) | Paid beta: card field (EPD Elements), first month as an order, then a monthly subscription (started by our hourly check when the free months end) on a regular-price plan with a coupon for the locked months | https://docs.epd.com (pages as `<path>.md`). README.md → Paid beta, accounts and admin. `api.epd.com` and `js.epd.com` aren't on the dev network allowlist (docs.epd.com is): test with a fake (`EPD_API_BASE`, `EPD_JS_URL`). Stripe was removed in Dec 2026, before anyone paid through it |
-| Clerk | Sign-in on both the site and the demo (one Clerk app, so one user id across both) | https://clerk.com/docs |
+| Postgres (Railway) | Site sign-ups (`waitlist`) | See README.md → Waitlist database |
+| Clerk | Sign-in on the demo | https://clerk.com/docs |
 | Old waitlist API | Every sign-up is also forwarded to it, server-side | `POST https://api.iankoncevich.com/api/waitlist/submit-lead.php` (see README.md) |
 
 ## Working rules
@@ -180,9 +174,10 @@ when it stops the old container on each deploy. Through npm, that showed up as a
   **connected in real time**. Say it in that everyday, general-wellness language. Don't publish "therapeutic", "treatment",
   "monitoring" or anything tied to a condition until the user has legal sign-off (they described it as a therapeutic tool).
   Social proof must be real: the live signup count, sourced statistics, real quotes. Never invent testimonials or numbers.
-  **We do take a card** (the founding member's first month): never write "no credit card" or "free to join" on the page. Every
-  button leads with "Become a founding member" and the regular price struck through; "or join the waitlist" is the quiet
-  second option. The strikethrough needs $999 to be a real price they charge.
+  **Founding members pay** (their first month; for now by a payment link we email, the page says so): never write "no credit
+  card" or "free to join" on the page. Every button leads with "Become a founding member" and the regular price struck
+  through; "or join the waitlist" is the quiet second option. The strikethrough needs the regular price to be a real price
+  they charge.
   The hook (user, Dec 17): **founding members get into the beta first** (we're letting families in over the next 30 days)
   and get **3 months free**; their membership starts the day they pay.
   The form asks "How much help do they need day to day?" (stored as `help`). Only the server-side forward to the old waitlist
@@ -193,35 +188,26 @@ when it stops the old container on each deploy. Through npm, that showed up as a
 ## Status / open items (update this as things change)
 
 - The marketing site is live on Railway from `main`.
-- **Paid beta, site accounts and site `/admin`** run on **Easy Pay Direct** (user, Dec 17: "completely remove stripe"). Built
-  and tested with fakes (fake EPD API and card field, fake Clerk tokens, local Postgres, headless Chromium), not yet with real
-  EPD or Clerk. Prices live in `/admin` (defaults: $999/mo regular, $499 first month, $499/mo for 12 paid months; `lockMonths`
-  0 = for life). The user said both "locked in for life" and "$499 lasts one year", then confirmed one year, so 12 is the
-  default. **Wording (user, Dec 17): make it clear the founding price is $499 a month for the first 12 months**: every price
-  line says "$499/mo for your first 12 months + 3 months free", and the terms start "Founding member price: …". Price changes
-  apply to new members only. The page leads with the **founding-member offer** whenever the beta is open in /admin and
-  founding spots are left (`/api/site` `foundingOpen`); without EPD keys it says we'll email a payment link instead of showing
-  the card form (`betaOpen` = payable). Checkout closes when `foundingSpots` people have paid. **At sign-up they pay the
-  first month** (an EPD order; EPD requires a mobile phone per customer, so the form asks for one), and **the membership
-  starts right away** (user, Dec 17): 3 free months after the paid month, so the next payment is 4 months after paying. EPD
-  has **no free trials**, so `billing.mjs` → `runSweep` (hourly) creates each member's EPD subscription when the free months
-  end, on a portal-made plan at the regular price with an amount-off coupon (`TMLOCK-<off>-<cycles>`) for the remaining
-  locked months. **That plan must exist in EPD (Subscription Templates); /admin → Overview warns if it doesn't.** A declined
-  first monthly payment → `past_due`, retried after 1, 3, 7 days; a card update on /welcome retries at once. EPD has no
-  customer portal and can only cancel immediately, so /welcome has our own Update card / Cancel and the member keeps access
-  until their paid time ends. Beta access is separate: admins click **Give access** in /admin → Founding members
-  (`access_at`); the welcome page then links to the demo. Needs the site variables above, an EPD webhook to
-  `/api/epd/webhook` and the plan (README.md). The demo doesn't read `beta_members` yet (link by `user_id` = the Clerk user
-  id = `owner_id`).
-- **Clerk is live on the site** at front.entersky.org (Railway service "front"; the demo is app.entersky.org). The Clerk
-  production instance's primary domain is `entersky.org`, with `app.` and `front.` as allowed subdomains. A production
-  publishable key decodes to its Clerk server (`pk_live_` + base64 of `clerk.<domain>$`); `server/auth.mjs` checks it
-  against the page's host and `/sign-in` explains a mismatch. The site's key was updated on Dec 16 and points at
-  `clerk.entersky.org` (check the demo service has the same new key). Sign-in itself hasn't been confirmed working yet.
+- **The site is a static landing page** (user, Dec 17: "strip the EPD, any clerk, etc. This should just be a static landing
+  page"). Kept: the waitlist form saving to Postgres and forwarding to the old waitlist API, and the live signup count
+  (`GET /api/waitlist/count`), so leads aren't lost and the `dementia` field stays server-side. **Prices are plain text in
+  `public/index.html`** (README.md → Prices), using the last /admin values: ~~$1,999/mo~~ **$499/mo for your first 12
+  months + 3 months free**, "You save $23,997 over your first 15 months", and the terms "Founding member price: $499 a month
+  for your first 12 months, plus 3 months free. Then it's $1,999 a month. You pay your first month ($499) when you join, and
+  your membership starts that day. Your 3 free months come next, so your next payment is 4 months later. Cancel any time."
+  The live count shows from 200 signups (`showCountFrom` in `public/js/config.js`). Founding-member buttons (`source` hero,
+  nav, founding, final, sticky) end with "We'll email you a secure link to pay your first month": **the user sends those
+  links**; waitlist links have `source` ending `-waitlist`. Open questions for the user: is the regular price $999 (what they
+  first said) or $1,999 (what /admin had)? Does "first 12 months" mean 12 paid months (15 calendar months with the free
+  ones, the current wording) or 12 calendar months?
+- **Clerk (demo only now).** The Clerk production instance's primary domain is `entersky.org`, with `app.` (the demo) and
+  `front.` (the site, no longer using it) as allowed subdomains. A production publishable key decodes to its Clerk server
+  (`pk_live_` + base64 of `clerk.<domain>$`). The key was changed on Dec 16 to point at `clerk.entersky.org`: check the demo
+  service has the new key.
 - Gradient text (`background-clip: text`) only paints inside its box: italic accents need the padding + negative margin in
   `h1 em, h2 em`, or their tails and slant get clipped.
-- **Signups are saved to Postgres once the site service has `DATABASE_URL`.** That needs a PostgreSQL database added in the
-  Railway project (README.md → Waitlist database). Until then, signups only go to the old waitlist API, as before.
+- **Signups are saved to Postgres when the site service has `DATABASE_URL`** (README.md → Waitlist database). Without it,
+  signups only go to the old waitlist API. `/api/waitlist/count` returns a number (not `null`) when the database is connected.
 - `public/terms.html` and `public/privacy.html` still mention dementia. Waiting on new legal text from the user.
 - The old demo video (`hero-demo.mp4`) was removed from the site: its burned-in captions made medical claims. It's in git history.
 - The demo is live on Railway. Voice and Claude are confirmed working there.

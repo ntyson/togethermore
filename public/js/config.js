@@ -7,10 +7,13 @@ window.TM_CONFIG = {
   waitlistEndpoint: "/api/waitlist",
 
   // Founding counter ("N of 1,000 spots claimed"): "auto" uses the real number of signups from the
-  // database, a number shows that number, null hides it. The other settings (spots, the threshold below
-  // which the count stays hidden, signups from before the database) are edited in /admin.
+  // database, a number shows that number, null hides it.
   foundingSpots: 1000,
   spotsClaimed: "auto",
+  // The live count ("Join N families already on the waitlist" and the counter) stays hidden below this many signups.
+  showCountFrom: 200,
+  // Real signups collected before the database existed, added to the live count.
+  countBaseline: 0,
 
   // URL used by the "Share" and "Copy link" buttons.
   shareUrl: "https://togethermore.ai/",
