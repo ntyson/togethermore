@@ -121,28 +121,46 @@ function onboardingText(p, userName) {
   return lines.length ? `What ${userName} told us when setting up ${lovedOneLabel(p)}'s profile:\n${lines.join("\n")}` : "";
 }
 
-// After a call: what did the loved one share about themselves that isn't in their Life Story yet?
+// After a call: what's worth keeping, for both sides.
+//   lovedOneFacts: new things the loved one shared about their own life (filed in their Life Story).
+//   selfFacts:     new things about the family member that came up: what the loved one said about them,
+//                  memories they share (filed in the family member's own Life Story, so every AI version knows).
+//   note:          a short note on the call, so the next call can pick up where this one left off.
 // transcript: [{ role: "user" (the loved one) | "assistant" (the AI version), content }]
 export async function learnFromCall(anthropic, { model, lovedOne, self, transcript }) {
   const label = lovedOneLabel(lovedOne);
+  const me = self?.name || "the family member";
   const lines = transcript
     .filter((m) => typeof m.content === "string" && m.content.trim())
-    .slice(-80)
-    .map((m) => `${m.role === "user" ? label : `AI version of ${self?.name || "family member"}`}: ${m.content.slice(0, 2000)}`);
-  if (!lines.some((l) => l.startsWith(`${label}:`))) return { data: { facts: [] }, message: null };
+    .slice(-120)
+    .map((m) => `${m.role === "user" ? label : `AI version of ${me}`}: ${m.content.slice(0, 2000)}`);
+  if (!lines.some((l) => l.startsWith(`${label}:`))) return { data: { lovedOneFacts: [], selfFacts: [], note: "" }, message: null };
   const system = [
-    `You keep the Life Story file of ${subjectLine(lovedOne, self)}. Below is a transcript of a video call between them and an AI version of ${self?.name || "a family member"}.`,
-    `File anything new ${label} shared about their own life, people, likes and memories, plus anything that clearly upset them (topic "avoid") or comforted them (topic "comfort").`,
-    `${label} has dementia, so what they say may be confused or inaccurate: write it as what they said ("${label} said..."), never as established fact. Skip small talk, questions, and anything already in the Life Story. Most calls add only a few facts or none.`,
+    `You keep the Life Story files for a family. Below is a transcript of a video call between ${subjectLine(lovedOne, self)}, and an AI version of ${me}, their ${lovedOne.youAre || "family member"}.`,
     "",
-    "Life Story so far:",
+    `lovedOneFacts: anything new ${label} shared about their own life, people, likes and memories, plus anything that clearly upset them (topic "avoid") or comforted them (topic "comfort"). ${label} has dementia, so what they say may be confused or inaccurate: write it as what they said ("${label} said..."), never as established fact.`,
+    `selfFacts: anything new about ${me} that came up, from ${label}'s side: what ${label} said about ${me}, or memories ${label} brought up that involve ${me} (write it as "${label} remembered..."). Never file what the AI version said about itself: it may be made up.`,
+    `note: two or three plain sentences for next time: what they talked about, how ${label} seemed, and anything worth picking up again (a story left unfinished, something the AI version said it would ask about). Empty if nothing happened.`,
+    "",
+    "Skip small talk, questions, and anything already in a Life Story. Most calls add only a few facts or none.",
+    "",
+    `${label}'s Life Story so far:`,
     storyText(lovedOne, { max: 300 }) || "(empty)",
+    "",
+    `${me}'s Life Story so far:`,
+    storyText(self, { max: 300 }) || "(empty)",
   ].join("\n");
   return askJson(anthropic, {
     model,
     system,
     messages: [{ role: "user", content: `Call transcript:\n\n${lines.join("\n")}` }],
-    schema: { type: "object", properties: { facts: factsSchema("lovedOne") }, required: ["facts"], additionalProperties: false },
+    maxTokens: 3000,
+    schema: {
+      type: "object",
+      properties: { lovedOneFacts: factsSchema("lovedOne"), selfFacts: factsSchema("self"), note: { type: "string" } },
+      required: ["lovedOneFacts", "selfFacts", "note"],
+      additionalProperties: false,
+    },
   });
 }
 

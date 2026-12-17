@@ -4,7 +4,7 @@
 // Personality and memories come from the family member's own profile ("self"), shared by all their
 // AI versions; who they're talking to comes from the loved one's profile. AI versions made before
 // profiles existed fall back to the fields stored on the AI version itself.
-import { storyText, lovedOneLabel } from "./people.js";
+import { storyText, lovedOneLabel, recentCallsText } from "./people.js";
 
 export function buildSystemPrompt(clone, self = null, lovedOne = null) {
   const c = {
@@ -59,6 +59,12 @@ export function buildSystemPrompt(clone, self = null, lovedOne = null) {
   if (c.avoid) lines.push(`Topics to avoid: ${c.avoid}`);
   if (lovedOne?.notes) lines.push(`Good to know: ${lovedOne.notes}`);
   if (lovedStory) lines.push(`${c.lovedOneName}'s life story:\n${lovedStory}`);
+  const recent = recentCallsText(self, lovedOne?.id);
+  if (recent) {
+    lines.push("");
+    lines.push(`Your last calls with ${c.lovedOneName} (oldest first). Pick up threads naturally when it fits, as ${c.name} would ("I was thinking about what you told me..."), but never test whether they remember:`);
+    lines.push(recent);
+  }
   if (!c.speakingStyle && !selfStory && !c.stories && !c.topics && !lovedStory) lines.push("(No stories were provided. Keep to warm, simple, everyday conversation and ask about their day.)");
   lines.push("");
   lines.push(`Never invent important facts about the family (deaths, illnesses, money, plans). If you don't know something, say so warmly and change the subject.`);

@@ -203,6 +203,38 @@ export class CallLogs {
       .sort((a, b) => a.t - b.t);
   }
 
+  // What was said on the call, from the server's own records: each finished turn's words as
+  // speech-to-text heard them, and the reply. Turns that were cancelled or failed are left out.
+  async transcript(callId) {
+    const turns = new Map();
+    for (const e of await this.events(callId)) {
+      if (e.src !== "server" || !e.turn) continue;
+      const t = turns.get(e.turn) || {};
+      if (e.type === "turn.heard") t.heard = e.text;
+      else if (e.type === "turn.reply") t.reply = e.text;
+      else if (e.type === "turn.done") t.done = true;
+      turns.set(e.turn, t);
+    }
+    const out = [];
+    for (const t of turns.values()) {
+      if (!t.done) continue;
+      if (t.heard) out.push({ role: "user", content: t.heard });
+      if (t.reply) out.push({ role: "assistant", content: t.reply });
+    }
+    return out;
+  }
+
+  // Merges fields into a call's info (e.g. how many turns have been filed into Life Stories).
+  async setInfo(callId, add) {
+    if (this.pool) {
+      await this.pool.query("update calls set info = info || $2::jsonb where id = $1", [callId, JSON.stringify(add)]);
+      return;
+    }
+    const file = path.join(this.dir, `${callId}.json`);
+    const c = await fs.readFile(file, "utf8").then(JSON.parse, () => null);
+    if (c) await fs.writeFile(file, JSON.stringify({ ...c, info: { ...c.info, ...add } }));
+  }
+
   async sweep() {
     const cutoff = Date.now() - KEEP_DAYS * 864e5;
     if (this.pool) {
