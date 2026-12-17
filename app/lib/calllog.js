@@ -114,6 +114,9 @@ export class CallLogs {
     // The face actually used (known only once it's on screen; it can change mid-call).
     const faces = [...new Set(rows.filter((r) => r.type === "face.started" && r.data.kind).map((r) => r.data.kind))];
     if (faces.length) await this.noteFaces(callId, faces);
+    // How long the call really lasted (later events, like filing it into the Life Stories, don't count).
+    const end = rows.find((r) => r.type === "call.end" && Number.isFinite(Number(r.data.seconds)));
+    if (end) await this.setInfo(callId, { seconds: Math.round(Number(end.data.seconds)) });
     if (this.pool) {
       const r = await this.pool.query(
         "update calls set event_count = event_count + $2, turns = turns + $3, problems = problems + $4, last_at = now() where id = $1 and event_count < $5 returning id",
@@ -155,12 +158,21 @@ export class CallLogs {
       .catch((err) => console.warn("call log failed", err.message));
   }
 
-  async list({ cloneId = null, callId = null, limit = 100 } = {}) {
+  // ownerId: a user's calls (the AI version owner's); cloneIds: calls to any of these AI versions.
+  async list({ cloneId = null, callId = null, ownerId = null, cloneIds = null, limit = 100 } = {}) {
     if (this.pool) {
-      const where = callId ? "where id = $2" : cloneId ? "where clone_id = $2" : "";
+      const [where, arg] = callId
+        ? ["where id = $2", callId]
+        : cloneId
+          ? ["where clone_id = $2", cloneId]
+          : ownerId
+            ? ["where owner_id = $2", ownerId]
+            : cloneIds
+              ? ["where clone_id = any($2)", cloneIds]
+              : ["", null];
       const r = await this.pool.query(
         `select id, clone_id, owner_id, loved_one_id, started_at, last_at, info, event_count, turns, problems from calls ${where} order by started_at desc limit $1`,
-        callId || cloneId ? [limit, callId || cloneId] : [limit],
+        arg ? [limit, arg] : [limit],
       );
       return r.rows.map((c) => ({
         id: c.id, cloneId: c.clone_id, ownerId: c.owner_id, lovedOneId: c.loved_one_id, startedAt: c.started_at.toISOString(), lastAt: c.last_at.toISOString(),
@@ -171,7 +183,7 @@ export class CallLogs {
     for (const n of await fs.readdir(this.dir).catch(() => [])) {
       if (!n.endsWith(".json") || (callId && n !== `${callId}.json`)) continue;
       const c = await fs.readFile(path.join(this.dir, n), "utf8").then(JSON.parse, () => null);
-      if (!c || (cloneId && c.cloneId !== cloneId)) continue;
+      if (!c || (cloneId && c.cloneId !== cloneId) || (ownerId && c.ownerId !== ownerId) || (cloneIds && !cloneIds.includes(c.cloneId))) continue;
       const events = await this.events(c.id);
       out.push({
         ...c, lastAt: events.length ? new Date(events.at(-1).t).toISOString() : c.startedAt, events: events.length,

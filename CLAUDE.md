@@ -76,6 +76,9 @@ integration. There is no Railway CLI or token in our dev sessions, so deploys on
     │   └── calllog.js    per-call logs (calls + call_events tables): browser and server steps of every call, kept 30 days
     ├── client/           browser sources, bundled by esbuild into public/build/
     │   ├── auth.js       loads Clerk, adds the session token to /api calls, account menu; every page calls startAuth()
+    │   ├── home.js       home dashboard (/): next step, setup checklist, loved ones with Call buttons and last call note,
+    │   │                 AI versions with each part's state, recent calls, Life Stories. One request (/api/dashboard),
+    │   │                 started by the HTML itself; last view drawn instantly from localStorage (keyed by Clerk's __client_uat)
     │   ├── admin.js      admin dashboard: users (block, delete), all AI versions and assets, owners, retries, Spending and Calls tabs
     │   ├── calllog.js    one call's log, /admin/calls/:callId (timeline, copy as text, download JSON)
     │   └── talk.js       call page (renderers: tavus / anam / simli / voice)
