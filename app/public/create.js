@@ -6,8 +6,10 @@ const steps = [...document.querySelectorAll(".step")];
 const stepPills = [...document.querySelectorAll("#steps li")];
 // video: the training video (Blob/File); voice: WAV of the speaking part; still: square JPEG for the quick face
 const state = { step: 0, video: null, voice: null, voiceSeconds: 0, still: null, width: 0, height: 0 };
-const MIN_TALK_SECONDS = 30; // Tavus: 30 s speaking, then 30 s still. ElevenLabs needs 30 s+ too.
-const MAX_TALK_SECONDS = 90;
+// Tavus trains on 30 s of speaking, then 30 s still. Talking a little longer helps the voice clone;
+// the server trims the HD face's copy to the last 30 s of talking + the still part (lib/trainvideo.js).
+const MIN_TALK_SECONDS = 30;
+const MAX_TALK_SECONDS = 75;
 const STILL_SECONDS = 30;
 const VIDEO_STEP = 1;
 const LAST_STEP = 3;
@@ -82,18 +84,86 @@ const reviewVideo = document.getElementById("reviewVideo");
 const guide = document.getElementById("guide");
 const camRes = document.getElementById("camRes");
 const phase = document.getElementById("phase");
-const phaseTitle = document.getElementById("phaseTitle");
-const phaseText = document.getElementById("phaseText");
 let camStream = null;
 let mic = null;
 
 const hdOk = (w, h) => Math.min(w, h) >= 1080;
+const okLine = (ok, text) => `<li><span class="dot dot--${ok ? "ok" : "warn"}"></span> ${text}</li>`;
 function describeRes(w, h) {
   if (!w) return "";
   const p = Math.min(w, h);
   return hdOk(w, h)
-    ? `<span class="dot dot--ok"></span> ${w}×${h}: good for the HD face.`
-    : `<span class="dot dot--warn"></span> ${w}×${h} (${p}p). The quick face will work, but the HD face needs 1080p. For HD, record on a phone and upload it.`;
+    ? okLine(true, `${w}×${h}: good for the HD face.`)
+    : okLine(false, `${w}×${h} (${p}p). The quick face will work, but the HD face needs 1080p. For HD, film it on a phone and upload it.`);
+}
+
+// Live camera checks while they set up: resolution, real frame rate (webcams slow down in dim rooms,
+// and Tavus needs 25 fps or more) and light on the face (dark, or backlit by a window behind them).
+let checkTimer = null;
+let lastChecks = null;
+async function measureCamera() {
+  const v = camVideo;
+  if (!v.videoWidth) return null;
+  let fps = null;
+  if (v.requestVideoFrameCallback) {
+    fps = await new Promise((resolve) => {
+      let first = null;
+      let frames = 0;
+      const stop = setTimeout(() => resolve(null), 2500);
+      const onFrame = (now, meta) => {
+        if (first === null) first = meta.mediaTime;
+        frames++;
+        const span = meta.mediaTime - first;
+        if (span >= 1.5) return clearTimeout(stop), resolve((frames - 1) / span);
+        v.requestVideoFrameCallback(onFrame);
+      };
+      v.requestVideoFrameCallback(onFrame);
+    });
+  }
+  const c = document.createElement("canvas");
+  c.width = 64;
+  c.height = 36;
+  const ctx = c.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(v, 0, 0, 64, 36);
+  const px = ctx.getImageData(0, 0, 64, 36).data;
+  let face = 0, nFace = 0, edge = 0, nEdge = 0;
+  for (let y = 0; y < 36; y++) {
+    for (let x = 0; x < 64; x++) {
+      const i = (y * 64 + x) * 4;
+      const l = 0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2];
+      if (x >= 24 && x < 40 && y >= 6 && y < 24) (face += l), nFace++; // where the face sits in the guide
+      else if (x < 10 || x >= 54 || y < 5) (edge += l), nEdge++;
+    }
+  }
+  return { fps, face: face / nFace, edge: edge / nEdge };
+}
+async function runChecks() {
+  if (!camStream || recording || state.video) return;
+  const s = camStream.getVideoTracks()[0]?.getSettings() || {};
+  const m = await measureCamera().catch(() => null);
+  if (!camStream || recording || state.video) return;
+  const lines = [describeRes(s.width, s.height)];
+  if (m?.fps) {
+    const fps = Math.round(m.fps);
+    lines.push(
+      fps >= 24
+        ? okLine(true, `${fps} frames a second.`)
+        : okLine(false, `Only ${fps} frames a second. Cameras slow down when it's too dark: add light in front of you.`),
+    );
+  }
+  if (m) {
+    if (m.face < 60) lines.push(okLine(false, "Your face looks dark. Face a window or turn on a lamp in front of you."));
+    else if (m.edge - m.face > 45) lines.push(okLine(false, "Bright light behind you. Turn so the light is on your face instead."));
+    else if (m.face > 225) lines.push(okLine(false, "Your face looks washed out. Soften the light or move back from it."));
+    else lines.push(okLine(true, "Good light on your face."));
+  }
+  lastChecks = { width: s.width, height: s.height, fps: m?.fps ? Math.round(m.fps) : null, face: m ? Math.round(m.face) : null, edge: m ? Math.round(m.edge) : null };
+  camRes.innerHTML = lines.join("");
+}
+function startChecks() {
+  clearInterval(checkTimer);
+  setTimeout(runChecks, 800);
+  checkTimer = setInterval(runChecks, 3500);
 }
 
 async function startCamera() {
@@ -112,11 +182,13 @@ async function startCamera() {
     camVideo.srcObject = camStream;
     const s = camStream.getVideoTracks()[0].getSettings();
     camRes.innerHTML = describeRes(s.width, s.height);
+    startChecks();
   } catch {
-    camRes.textContent = "Camera or microphone not available. Upload a video instead.";
+    camRes.innerHTML = "<li>Camera or microphone not available. Upload a video instead.</li>";
   }
 }
 function stopCamera() {
+  clearInterval(checkTimer);
   camStream?.getTracks().forEach((t) => t.stop());
   camStream = null;
   mic?.close();
@@ -124,13 +196,27 @@ function stopCamera() {
 }
 
 // ---------- Guided recording: talk, then sit still ----------
+// About 45 to 60 seconds read aloud: plenty for the voice, and the HD face gets the last 30.
 const SCRIPT = `Hi, it's me. I just wanted to call and hear your voice. I've been thinking about you all morning.
 You know what I remembered today? Those summer evenings when we'd sit outside until it got dark, and you'd tell me stories about when you were young. I loved those nights.
 How are you feeling today? Did you have something good for breakfast? I had my coffee, a little too strong as usual, and I watched the birds at the feeder for a while.
-The weather has been lovely lately. The flowers are coming up, and it made me think of your garden and how proud you were of your roses.
-I'm so glad we get to talk. Whatever you're doing today, I hope it's peaceful and easy. I love you so much, and I'll talk to you again very soon.`;
+The flowers are coming up, and it made me think of your garden and how proud you were of your roses.
+I'm so glad we get to talk. I love you so much, and I'll talk to you again very soon.`;
 const scriptEl = document.getElementById("script");
-scriptEl.innerHTML = SCRIPT.split("\n").map((p) => `<p style="margin-bottom:12px">${p}</p>`).join("");
+const camBox = document.getElementById("cam");
+const scriptHtml = `<div class="prompter__cue"><span>↑ Your camera is just above. Read from here, out loud and clearly.</span><span id="promptTimer"></span></div>
+  <div class="prompter__text" id="promptText">${SCRIPT.split("\n").map((p) => `<p>${p}</p>`).join("")}</div>`;
+// The script scrolls on its own while they're talking (and waits while they pause). They can scroll it too.
+let scrollAcc = 0;
+function scrollPrompter(dt, talking) {
+  const t = document.getElementById("promptText");
+  if (!t || !talking) return;
+  scrollAcc += dt * 9; // px per second, about reading pace at this size
+  if (scrollAcc >= 1) {
+    t.scrollTop += Math.floor(scrollAcc);
+    scrollAcc -= Math.floor(scrollAcc);
+  }
+}
 
 const recBtn = document.getElementById("recBtn");
 const stillBtn = document.getElementById("stillBtn");
@@ -154,27 +240,34 @@ recBtn.addEventListener("click", async () => {
   }
   mic = mic || (await new Mic().open(camStream));
   const chunks = [];
-  const recorder = new MediaRecorder(camStream, { mimeType: type, videoBitsPerSecond: 6_000_000, audioBitsPerSecond: 128_000 });
+  // A high bitrate: the browser's encoder is quick and blocky at 6 Mbps, and every artifact ends up in the face.
+  const recorder = new MediaRecorder(camStream, { mimeType: type, videoBitsPerSecond: 12_000_000, audioBitsPerSecond: 160_000 });
   recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
   recorder.start(1000);
-  recording = { recorder, chunks, type, voiceRec: startRecording(mic, { targetRate: Math.min(mic.sampleRate, 44100) }), phase: "talk", startedAt: performance.now() };
+  clearInterval(checkTimer);
+  recording = { recorder, chunks, type, voiceRec: startRecording(mic, { targetRate: Math.min(mic.sampleRate, 44100) }), phase: "talk", startedAt: performance.now(), lastTick: performance.now(), checks: lastChecks };
   recBtn.classList.add("is-recording");
   recBtn.setAttribute("aria-label", "Cancel recording");
+  scriptEl.innerHTML = scriptHtml;
   scriptEl.hidden = false;
-  phase.hidden = false;
-  phaseTitle.textContent = "Read the script below out loud";
-  phaseText.textContent = "Relaxed and natural, the way you'd talk to them.";
-  recMsg.textContent = `Keep talking for at least ${MIN_TALK_SECONDS} seconds.`;
-  tick = setInterval(onTick, 200);
+  phase.hidden = true; // instructions live in the prompter at the top, so their eyes stay near the camera
+  recMsg.textContent = `Read the words at the top of the screen. Keep talking for at least ${MIN_TALK_SECONDS} seconds.`;
+  tick = setInterval(onTick, 100);
 });
 
 function onTick() {
   const r = recording;
   if (!r) return;
+  const nowMs = performance.now();
+  const dt = (nowMs - r.lastTick) / 1000;
+  r.lastTick = nowMs;
   level.style.width = `${Math.min(100, (mic?.level || 0) * 900)}%`;
   if (r.phase === "talk") {
-    const s = (performance.now() - r.startedAt) / 1000;
+    const s = (nowMs - r.startedAt) / 1000;
     timer.textContent = fmt(s);
+    const pt = document.getElementById("promptTimer");
+    if (pt) pt.textContent = s >= MIN_TALK_SECONDS ? "Finish your sentence, then tap “I'm done talking”" : `${Math.ceil(MIN_TALK_SECONDS - s)}s to go`;
+    scrollPrompter(dt, s > 3 && (mic?.level || 0) > 0.012);
     if (s >= MIN_TALK_SECONDS) {
       stillBtn.hidden = false;
       recMsg.textContent = "Great. Finish your sentence, then tap “I'm done talking”.";
@@ -183,7 +276,8 @@ function onTick() {
   } else if (r.phase === "still") {
     const left = STILL_SECONDS - (performance.now() - r.stillStartedAt) / 1000;
     timer.textContent = fmt(Math.max(0, left));
-    phaseText.textContent = `Look at the camera, lips closed, stay still… ${Math.ceil(Math.max(0, left))}`;
+    const n = document.getElementById("stillCount");
+    if (n) n.textContent = String(Math.ceil(Math.max(0, left)));
     // A neutral frame a few seconds into the still part makes the best avatar photo.
     if (!r.stillGrabbed && STILL_SECONDS - left >= 3) {
       r.stillGrabbed = true;
@@ -205,8 +299,10 @@ function startStill() {
   r.phase = "still";
   r.stillStartedAt = performance.now();
   stillBtn.hidden = true;
-  scriptEl.hidden = true;
-  phaseTitle.textContent = "Now stay still for 30 seconds";
+  // The still part teaches the face how to look while listening: eyes on the lens, lips closed, no movement.
+  scriptEl.innerHTML = `<div class="prompter__still">↑ Look into your camera. Stay still. <span id="stillCount">${STILL_SECONDS}</span>
+    <small>Lips gently closed, relaxed face, no talking or nodding. Your own picture is dimmed so it won't pull your eyes down.</small></div>`;
+  camBox.classList.add("is-still");
   recMsg.textContent = "Almost done. Just relax and look at the camera.";
 }
 
@@ -221,6 +317,8 @@ async function finishRecording() {
   const still = r.still || (await stillFrame(camVideo));
   const blob = new Blob(r.chunks, { type: r.type.split(";")[0] });
   setVideo({ video: blob, voice: r.voice, voiceSeconds: r.voiceSeconds, still, width: settings.width || camVideo.videoWidth, height: settings.height || camVideo.videoHeight });
+  state.talkSeconds = r.voiceSeconds; // where the still part starts, for the server's trim
+  state.checks = r.checks;
   stopCamera();
 }
 
@@ -235,7 +333,8 @@ function cancelRecording(msg) {
 }
 
 function setVideo({ video, voice, voiceSeconds, still, width, height }) {
-  Object.assign(state, { video, voice, voiceSeconds, still, width, height });
+  Object.assign(state, { video, voice, voiceSeconds, still, width, height, talkSeconds: null, checks: null });
+  camBox.classList.remove("is-still");
   reviewVideo.src = URL.createObjectURL(video);
   reviewVideo.hidden = false;
   camVideo.hidden = true;
@@ -256,12 +355,13 @@ function setVideo({ video, voice, voiceSeconds, still, width, height }) {
 }
 
 function resetVideo() {
-  Object.assign(state, { video: null, voice: null, voiceSeconds: 0, still: null, width: 0, height: 0 });
+  Object.assign(state, { video: null, voice: null, voiceSeconds: 0, still: null, width: 0, height: 0, talkSeconds: null, checks: null });
   reviewVideo.removeAttribute("src");
   resetUi("Tap the red button to start recording.");
   startCamera();
 }
 function resetUi(msg) {
+  camBox.classList.remove("is-still");
   reviewVideo.hidden = true;
   camVideo.hidden = false;
   guide.hidden = false;
@@ -272,6 +372,7 @@ function resetUi(msg) {
   recBtn.classList.remove("is-recording");
   recBtn.setAttribute("aria-label", "Start recording");
   recMsg.textContent = msg;
+  if (camStream) startChecks();
 }
 
 // ---------- Upload instead ----------
@@ -357,6 +458,8 @@ form.addEventListener("submit", async (e) => {
   if (face) fd.append("standInFaceId", face.value);
   fd.append("videoWidth", String(state.width || 0));
   fd.append("videoHeight", String(state.height || 0));
+  if (state.talkSeconds) fd.append("talkSeconds", state.talkSeconds.toFixed(2));
+  if (state.checks) fd.append("cameraChecks", JSON.stringify(state.checks));
   fd.append("photo", state.still, "still.jpg");
   fd.append("voice", state.voice, "voice.wav");
   const ext = /mp4/.test(state.video.type) ? "mp4" : /quicktime/.test(state.video.type) ? "mov" : "webm";

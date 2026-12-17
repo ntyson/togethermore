@@ -218,14 +218,25 @@ class TavusRenderer {
   kind = "tavus";
   async start(session) {
     this.conversationId = session.conversationId;
-    this.call = Daily.createCallObject({ audioSource: false, videoSource: false, subscribeToTracksAutomatically: true });
+    // Ask for the face's best video layer from the start. Daily otherwise guesses 1 Mbps of download
+    // and ramps up, so the first part of the call looks soft and blocky.
+    this.call = Daily.createCallObject({
+      audioSource: false,
+      videoSource: false,
+      subscribeToTracksAutomatically: true,
+      receiveSettings: { base: { video: { layer: 2 } }, initialReceiveBitrate: 4_000_000 },
+    });
     const gotVideo = new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("The HD face didn't join the call in time.")), 45000);
       this.call.on("track-started", ({ participant, track }) => {
         if (participant?.local) return;
         if (track.kind === "video") {
+          const st = track.getSettings?.() || {};
+          note("tavus.video", { width: st.width || null, height: st.height || null, fps: st.frameRate ? Math.round(st.frameRate) : null });
           el.video.srcObject = new MediaStream([track]);
           el.video.play().catch(() => {});
+          // What actually arrives once the bandwidth estimate has settled.
+          setTimeout(() => el.video.videoWidth && note("tavus.videoSize", { width: el.video.videoWidth, height: el.video.videoHeight }), 10000);
           clearTimeout(timer);
           resolve();
         } else if (track.kind === "audio") {
