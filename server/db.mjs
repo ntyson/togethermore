@@ -54,7 +54,11 @@ CREATE TABLE IF NOT EXISTS beta_members (
   lock_ends_at            TIMESTAMPTZ
 );
 -- The first month is a one-time payment; the subscription starts when an admin activates the member.
-ALTER TABLE beta_members ADD COLUMN IF NOT EXISTS activated_at TIMESTAMPTZ;
+ALTER TABLE beta_members ADD COLUMN IF NOT EXISTS activated_at TIMESTAMPTZ;  -- when their subscription started
+-- Founding members: free months after the paid first month, the first payment after them, and when beta access was given.
+ALTER TABLE beta_members ADD COLUMN IF NOT EXISTS free_months INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE beta_members ADD COLUMN IF NOT EXISTS first_bill_at TIMESTAMPTZ;
+ALTER TABLE beta_members ADD COLUMN IF NOT EXISTS access_at TIMESTAMPTZ;
 ALTER TABLE beta_members ADD COLUMN IF NOT EXISTS stripe_payment_intent_id TEXT;
 ALTER TABLE beta_members ADD COLUMN IF NOT EXISTS stripe_payment_method_id TEXT;
 CREATE INDEX IF NOT EXISTS beta_members_user ON beta_members (user_id);

@@ -1,4 +1,5 @@
-// /admin: the marketing site's admin. Prices and lock, the page's counters, waitlist signups and beta members.
+// /admin: the marketing site's admin. Prices, lock and free months, the page's counters, waitlist signups and founding
+// members (give beta access, start a subscription that didn't start by itself).
 // Signed in with Clerk (the demo's Clerk app); only verified ADMIN_EMAILS get in (checked on the server).
 import { loadClerk, authConfig, api, escapeHtml } from "./account.js";
 
@@ -59,23 +60,24 @@ async function loadOverview() {
   panel.innerHTML = `
     <div class="stats">
       <div class="stat"><span>Waitlist</span><strong>${s.database ? s.waitlist.toLocaleString() : "–"}</strong><small>${s.database ? `${s.waitlist_7d} in the last 7 days` : "no database"}</small></div>
-      <div class="stat"><span>Beta members</span><strong>${s.database ? s.members.toLocaleString() : "–"}</strong><small>paid their first month</small></div>
-      <div class="stat"><span>Waiting for activation</span><strong>${s.database ? s.awaiting.toLocaleString() : "–"}</strong><small>${s.awaiting ? `<a href="#members" data-goto="members">activate in Members</a>` : "nobody waiting"}</small></div>
-      <div class="stat"><span>Monthly revenue</span><strong>${s.database ? money(s.mrr_cents) : "–"}</strong><small>from activated members</small></div>
+      <div class="stat"><span>Founding members</span><strong>${s.database ? s.members.toLocaleString() : "–"}</strong><small>paid their first month</small></div>
+      <div class="stat"><span>Waiting for beta access</span><strong>${s.database ? s.no_access.toLocaleString() : "–"}</strong><small>${s.no_access ? `<a href="#members" data-goto="members">give access in Members</a>` : "nobody waiting"}</small></div>
+      <div class="stat"><span>Monthly revenue</span><strong>${s.database ? money(s.mrr_cents) : "–"}</strong><small>once free months end</small></div>
+      ${s.not_started ? `<div class="stat"><span>Subscription not started</span><strong>${s.not_started}</strong><small><a href="#members" data-goto="members">start it in Members</a></small></div>` : ""}
       <div class="stat"><span>Open checkouts</span><strong>${s.database ? s.checkouts_open : "–"}</strong><small>started, not paid (24 h)</small></div>
     </div>
     <h3>Setup</h3>
     <ul class="checks">
       ${check(st.database, "Database connected", "No database: set DATABASE_URL on the site service (the same Postgres as the demo)")}
-      ${check(st.stripe, "Stripe connected", "Stripe isn't set up: add STRIPE_SECRET_KEY, so the paid beta is closed and everyone joins the waitlist")}
+      ${check(st.stripe, "Stripe connected", "Stripe isn't set up: add STRIPE_SECRET_KEY. Until then there's no pay button: the page says we'll email founding members a payment link")}
       ${check(st.webhook, "Stripe webhook secret set", "Add STRIPE_WEBHOOK_SECRET, so cancellations and failed payments update here")}
     </ul>
-    <p class="muted">Today's beta terms: ${escapeHtml(set.data.terms?.terms || "")}</p>`;
-  $("[data-goto]", panel)?.addEventListener("click", (e) => { e.preventDefault(); openTab("members"); });
+    <p class="muted">Today's founding-member terms: ${escapeHtml(set.data.terms?.terms || "")}</p>`;
+  for (const a of panel.querySelectorAll("[data-goto]")) a.addEventListener("click", (e) => { e.preventDefault(); openTab("members"); });
 }
 
 const PRICE_FIELDS = [
-  ["betaPriceCents", "First month (paid at beta sign-up)"],
+  ["betaPriceCents", "First month (paid when they become a founding member)"],
   ["lockedPriceCents", "Locked monthly price"],
   ["regularPriceCents", "Regular monthly price (after the lock)"],
 ];
@@ -87,9 +89,10 @@ async function loadPricing() {
   panel.innerHTML = `
     <form class="settings" novalidate>
       <fieldset>
-        <legend>Beta pricing</legend>
+        <legend>Founding-member pricing</legend>
         ${PRICE_FIELDS.map(([k, label]) => `<label>${label}<span class="money"><span>$</span><input name="${k}" inputmode="decimal" value="${s[k] / 100}"></span><em data-err="${k}"></em></label>`).join("")}
-        <label>Months the price is locked (including the first)<input name="lockMonths" inputmode="numeric" value="${s.lockMonths}"><small>0 means locked for as long as they stay a member.</small><em data-err="lockMonths"></em></label>
+        <label>Free months after the first month<input name="freeMonths" inputmode="numeric" value="${s.freeMonths}"><small>Their next payment is this many months after the first month ends. 0 for none.</small><em data-err="freeMonths"></em></label>
+        <label>Paid months at the locked price (including the first)<input name="lockMonths" inputmode="numeric" value="${s.lockMonths}"><small>Free months come on top. 0 means locked for as long as they stay a member.</small><em data-err="lockMonths"></em></label>
         <label class="toggle"><input type="checkbox" name="betaOpen" ${s.betaOpen ? "checked" : ""}> Founding-member offer open<small>On: every button on the page leads with it. Off: the page offers the waitlist only.</small></label>
         <p class="preview" data-preview></p>
         <p class="muted">Changes apply to new members only. Each member keeps the terms they paid for.</p>
@@ -127,27 +130,29 @@ function read(form) {
   const int = (n) => (v(n) === "" ? null : Number(v(n).replace(/[,\s]/g, "")));
   return {
     betaPriceCents: cents("betaPriceCents"), lockedPriceCents: cents("lockedPriceCents"), regularPriceCents: cents("regularPriceCents"),
-    lockMonths: int("lockMonths"), betaOpen: form.elements.betaOpen.checked,
+    lockMonths: int("lockMonths"), freeMonths: int("freeMonths"), betaOpen: form.elements.betaOpen.checked,
     foundingSpots: int("foundingSpots"), showCountFrom: int("showCountFrom"), countBaseline: int("countBaseline"), appUrl: v("appUrl"),
   };
 }
 
 // Mirrors describe() in server/settings.mjs, for the live preview.
 function terms(s) {
-  if (![s.betaPriceCents, s.lockedPriceCents, s.regularPriceCents, s.lockMonths].every(Number.isFinite)) return "…";
+  if (![s.betaPriceCents, s.lockedPriceCents, s.regularPriceCents, s.lockMonths, s.freeMonths].every(Number.isFinite)) return "…";
   const [first, locked, regular] = [money(s.betaPriceCents), money(s.lockedPriceCents), money(s.regularPriceCents)];
-  const start = `${first} today for your first month, which starts when we activate your beta account.`;
+  const months = (n) => `${n} ${n === 1 ? "month" : "months"}`;
+  const start = s.freeMonths ? `${first} today covers your first month, and founding members get ${months(s.freeMonths)} free on top.` : `${first} today covers your first month.`;
+  const nextIn = s.freeMonths ? `in ${1 + s.freeMonths} months` : "in a month";
   const rest = s.lockMonths - 1;
-  const after = s.lockMonths === 0 ? `After that, ${locked} a month for as long as you stay a member.`
-    : rest > 0 ? `After that, ${locked} a month for ${rest} more ${rest === 1 ? "month" : "months"}, then ${regular} a month.`
-    : `After that, ${regular} a month.`;
-  return `${start} ${after} Cancel any time.`;
+  const then = s.lockMonths === 0 ? `: ${locked} a month for as long as you stay a member`
+    : rest > 0 ? `: ${locked} a month for ${months(rest)}, then ${regular} a month` : `, at ${regular} a month`;
+  return `${start} Your membership starts today. Your next payment is ${nextIn}${then}. Cancel any time.`;
 }
 
 const STATUS = {
-  awaiting_activation: "paid, waiting for activation", activating: "activating…", trialing: "active (prepaid first month)",
+  awaiting_activation: "paid, subscription not started", activating: "starting…", trialing: "member (paid or free months)",
   active: "active", past_due: "payment failed", unpaid: "unpaid", canceled: "canceled", refunded: "refunded", paused: "paused",
 };
+const LIVE = ["awaiting_activation", "activating", "trialing", "active", "past_due"]; // as in server/billing.mjs
 const statusLabel = (v, r) => (STATUS[v] || v) + (r.cancel_at_period_end ? " (ending)" : "");
 
 const TABLES = {
@@ -156,8 +161,10 @@ const TABLES = {
   },
   members: {
     cols: [["paid_at", "Paid", date], ["name", "Name"], ["email", "Email"], ["status", "Status", statusLabel], ["locked_cents", "Price", money],
-      ["activated_at", "Activated", (v, r) => (v ? escapeHtml(date(v)) : r.status === "awaiting_activation" ? `<button class="btn btn--brand btn--sm" data-activate="${escapeHtml(r.id)}">Activate</button>` : ""), true],
-      ["lock_ends_at", "Lock ends", (v, r) => (v ? date(v) : r.lock_months === 0 ? "never" : r.activated_at ? "" : `${r.lock_months} ${r.lock_months === 1 ? "month" : "months"} after activation`)],
+      ["access_at", "Beta access", (v, r) => (v ? escapeHtml(date(v)) : LIVE.includes(r.status) ? `<button class="btn btn--brand btn--sm" data-access="${escapeHtml(r.id)}">Give access</button>` : ""), true],
+      ["first_bill_at", "Next payment", (v, r) => (r.status === "awaiting_activation" ? `<button class="btn btn--ghost btn--sm" data-start="${escapeHtml(r.id)}">Start subscription</button>` : escapeHtml(v && (!r.current_period_end || new Date(v) >= new Date(r.current_period_end)) ? date(v) : date(r.current_period_end))), true],
+      ["free_months", "Free months"],
+      ["lock_ends_at", "Lock ends", (v, r) => (v ? date(v) : r.lock_months === 0 ? "never" : "")],
       ["user_id", "Account", (v) => (v ? "linked" : "not yet")]],
   },
 };
@@ -174,25 +181,36 @@ async function loadTable(name) {
     <div class="table-wrap"><table><thead><tr>${cols.map((c) => `<th>${c[1]}</th>`).join("")}</tr></thead>
     <tbody>${data.rows.map((r) => `<tr>${cols.map(([k, , f, html]) => `<td>${html ? f(r[k], r) : escapeHtml(f ? f(r[k], r) : r[k] ?? "")}</td>`).join("")}</tr>`).join("") || `<tr><td colspan="${cols.length}" class="muted">Nobody yet.</td></tr>`}</tbody></table></div>
     <p class="muted table-note" data-note role="status"></p>`;
-  for (const btn of panel.querySelectorAll("[data-activate]")) {
-    btn.addEventListener("click", async () => {
-      const r = data.rows.find((x) => String(x.id) === btn.dataset.activate);
-      const months = r.lock_months === 0 ? "for as long as they stay" : r.lock_months > 1 ? `for ${r.lock_months - 1} more months, then ${money(r.regular_cents)}/mo` : "";
-      const nextPrice = r.lock_months === 1 ? money(r.regular_cents) : money(r.locked_cents);
-      if (!confirm(`Activate the beta for ${r.name || r.email}?\n\nTheir first month (already paid) starts today. Monthly billing of ${nextPrice}/mo starts in one month${months ? `, ${months}` : ""}.`)) return;
-      btn.disabled = true;
-      btn.textContent = "Activating…";
-      const res = await api(`/api/admin/members/${encodeURIComponent(r.id)}/activate`, { method: "POST" });
-      if (!res.ok) {
-        btn.disabled = false;
-        btn.textContent = "Activate";
-        $("[data-note]", panel).textContent = res.data.error || "Couldn't activate. Please try again.";
-        return;
-      }
-      await loadTable(name);
-      $("[data-note]", panel).textContent = `${r.name || r.email} is activated. Their first month started today.`;
-    });
-  }
+  // Give beta access (founding members get in first), or start a subscription that didn't start by itself after paying.
+  const action = (attr, { confirmText, busy, idle, path, done }) => {
+    for (const btn of panel.querySelectorAll(`[${attr}]`)) {
+      btn.addEventListener("click", async () => {
+        const r = data.rows.find((x) => String(x.id) === btn.getAttribute(attr));
+        if (!confirm(confirmText(r))) return;
+        btn.disabled = true;
+        btn.textContent = busy;
+        const res = await api(`/api/admin/members/${encodeURIComponent(r.id)}/${path}`, { method: "POST" });
+        if (!res.ok) {
+          btn.disabled = false;
+          btn.textContent = idle;
+          $("[data-note]", panel).textContent = res.data.error || "That didn't work. Please try again.";
+          return;
+        }
+        await loadTable(name);
+        $("[data-note]", panel).textContent = done(r);
+      });
+    }
+  };
+  action("data-access", {
+    confirmText: (r) => `Mark ${r.name || r.email} as given beta access?\n\nTheir welcome page will show the link to set up their companion. Email them too, so they know.`,
+    busy: "Saving…", idle: "Give access", path: "access",
+    done: (r) => `${r.name || r.email} has beta access. Their welcome page now shows the setup link.`,
+  });
+  action("data-start", {
+    confirmText: (r) => `Start ${r.name || r.email}'s subscription?\n\nIt normally starts by itself right after they pay. Their next payment will be ${1 + (r.free_months || 0)} months after they paid.`,
+    busy: "Starting…", idle: "Start subscription", path: "start",
+    done: (r) => `${r.name || r.email}'s subscription has started.`,
+  });
   $("[data-csv]", panel).addEventListener("click", async () => {
     const res = await api(`/api/admin/${name}?format=csv`, { raw: true });
     if (!res.ok) return;

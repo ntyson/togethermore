@@ -1,12 +1,15 @@
-// The paid beta, through Stripe.
+// The paid beta (founding members), through Stripe.
 //
-// 1. Checkout: a one-time payment for the first month (settings.betaPriceCents). The card is saved for later, and
-//    the member waits with status "awaiting_activation". Nothing else is charged yet.
-// 2. Activation (an admin, in /admin → Members): creates their monthly subscription. Its first month is a free trial
-//    (they already paid for it), then the locked price for the rest of settings.lockMonths (0 = for as long as they
-//    stay), then the regular price. The lock is a repeating coupon worth (regular - locked) for lockMonths months; a
-//    coupon's months count from when it's applied, trial included, so a 12-month lock is the prepaid month plus 11
-//    paid months at the locked price.
+// 1. Checkout: a one-time payment for the first month (settings.betaPriceCents). The card is saved for later.
+// 2. Right after the payment (the webhook, or the welcome page confirming it, whichever comes first) their monthly
+//    subscription starts. Its trial covers the paid first month plus settings.freeMonths free months, so the next
+//    payment is 1 + freeMonths months after they paid. Then the locked price for the rest of settings.lockMonths paid
+//    months (0 = for as long as they stay), then the regular price. The lock is a repeating coupon worth
+//    (regular - locked) for lockMonths + freeMonths months; a coupon's months count from when it's applied, trial
+//    included, so a 12-month lock with 3 free months is 4 months of trial plus 11 paid months at the locked price.
+//    If starting it fails, the member waits as "awaiting_activation" and /admin → Members has a Start button.
+// 3. Beta access is separate: an admin gives it in /admin → Members (access_at); until then the welcome page says
+//    we're letting founding members in first.
 // Each member keeps the prices from the day they paid (stored on their row), so changing prices in /admin only affects
 // new members.
 //
@@ -22,6 +25,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 // awaiting_activation: paid the first month, waiting for us. Then Stripe's subscription status (trialing during the
 // prepaid first month, then active, past_due, canceled…). refunded: the first payment was refunded before activation.
 export const LIVE = ["awaiting_activation", "activating", "trialing", "active", "past_due"]; // counts as a current member
+// awaiting_activation / activating: paid, subscription not started yet (normally only for a moment).
 export const BILLING = ["trialing", "active", "past_due"]; // has a subscription that will bill
 
 export const billingStatus = () => ({ stripe: Boolean(stripe), webhook: Boolean(WEBHOOK_SECRET), database: Boolean(pool) });
@@ -75,7 +79,7 @@ export async function createCheckout(req, res) {
   const metadata = {
     source: "togethermore-beta", name, waitlist_id: waitlistId || "", user_id: userId || "",
     first_month_cents: String(s.betaPriceCents), locked_cents: String(s.lockedPriceCents),
-    regular_cents: String(s.regularPriceCents), lock_months: String(s.lockMonths),
+    regular_cents: String(s.regularPriceCents), lock_months: String(s.lockMonths), free_months: String(s.freeMonths),
   };
   const origin = siteOrigin(req);
   const customer = existing[0]?.stripe_customer_id;
@@ -100,10 +104,10 @@ export async function createCheckout(req, res) {
 
   await query(
     `INSERT INTO beta_members (email, email_key, name, user_id, waitlist_id, checkout_session_id,
-                               first_month_cents, locked_cents, regular_cents, lock_months)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                               first_month_cents, locked_cents, regular_cents, lock_months, free_months)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
      ON CONFLICT (checkout_session_id) DO NOTHING`,
-    [email, email.toLowerCase(), name, userId, waitlistId, session.id, s.betaPriceCents, s.lockedPriceCents, s.regularPriceCents, s.lockMonths],
+    [email, email.toLowerCase(), name, userId, waitlistId, session.id, s.betaPriceCents, s.lockedPriceCents, s.regularPriceCents, s.lockMonths, s.freeMonths],
   );
   console.log(`billing: checkout started (${session.id.slice(0, 16)}…)`);
   res.json({ url: session.url });
@@ -121,7 +125,7 @@ export async function checkoutResult(req, res) {
     if (err.statusCode === 404) return res.status(404).json({ error: "We couldn't find that payment." });
     throw err;
   }
-  const member = await syncSession(session);
+  const member = await startIfPaid(await syncSession(session), { rethrow: false });
   const s = await getSettings();
   res.json({ member: publicMember(member), appUrl: s.appUrl });
 }
@@ -139,7 +143,10 @@ export async function webhook(req, res) {
   try {
     const obj = event.data.object;
     if (event.type === "checkout.session.completed" || event.type === "checkout.session.async_payment_succeeded") {
-      if (obj.metadata?.source === "togethermore-beta") await syncSession(await stripe.checkout.sessions.retrieve(obj.id, { expand: ["payment_intent"] }));
+      if (obj.metadata?.source === "togethermore-beta") {
+        // If the subscription can't be started, answer 500 so Stripe sends the event again later.
+        await startIfPaid(await syncSession(await stripe.checkout.sessions.retrieve(obj.id, { expand: ["payment_intent"] })), { rethrow: true });
+      }
     } else if (event.type.startsWith("customer.subscription.")) {
       await syncSubscription(obj);
     } else if (event.type === "charge.refunded") {
@@ -203,8 +210,8 @@ async function syncSession(session) {
   const { rows } = await query(
     `INSERT INTO beta_members (email, email_key, name, user_id, waitlist_id, checkout_session_id, stripe_customer_id,
                                stripe_payment_intent_id, stripe_payment_method_id, status, paid_at,
-                               first_month_cents, locked_cents, regular_cents, lock_months)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+                               first_month_cents, locked_cents, regular_cents, lock_months, free_months)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
      ON CONFLICT (checkout_session_id) DO UPDATE SET
        email = COALESCE(EXCLUDED.email, beta_members.email), email_key = COALESCE(EXCLUDED.email_key, beta_members.email_key),
        user_id = COALESCE(beta_members.user_id, EXCLUDED.user_id),
@@ -221,6 +228,7 @@ async function syncSession(session) {
       idOf(session.customer), idOf(session.payment_intent), idOf(pi?.payment_method),
       paid ? "awaiting_activation" : "pending", paid ? new Date() : null,
       intOr(md.first_month_cents, 0), intOr(md.locked_cents, 0), intOr(md.regular_cents, 0), intOr(md.lock_months, 0),
+      intOr(md.free_months, 0),
     ],
   );
   const member = rows[0];
@@ -231,46 +239,68 @@ async function syncSession(session) {
 }
 
 /**
- * Starts a member's beta: their prepaid first month begins now, and monthly billing a month from now. Called from
- * /admin. Returns the updated row, or throws an error with .status (404, 409) for the admin page to show.
+ * Starts a paid member's subscription if it hasn't started yet. rethrow: let a failure through (the webhook, so Stripe
+ * retries); otherwise it's logged and the member is returned as is (the welcome page; /admin can start it later).
  */
-export async function activateMember(id) {
+async function startIfPaid(member, { rethrow }) {
+  if (member?.status !== "awaiting_activation") return member;
+  try {
+    return await startMembership(member.id);
+  } catch (err) {
+    if (err.status === 409) return (await query(`SELECT * FROM beta_members WHERE id = $1`, [member.id])).rows[0]; // started elsewhere
+    console.error(`billing: couldn't start member #${member.id}'s subscription:`, err.message);
+    if (rethrow) throw err;
+    return member;
+  }
+}
+
+/**
+ * Starts a member's monthly subscription. Its trial is the paid first month plus their free months, counted from when
+ * they paid, so the next payment is 1 + free_months months after that. Runs by itself right after the payment; /admin
+ * calls it to retry. Returns the updated row, or throws an error with .status (404, 409) for the admin page to show.
+ */
+export async function startMembership(id) {
   if (!stripe) throw httpError(503, "Stripe isn't set up.");
   const { rows } = await query(`SELECT * FROM beta_members WHERE id = $1`, [id]);
   const m = rows[0];
   if (!m) throw httpError(404, "There's no such member.");
-  if (m.status !== "awaiting_activation") throw httpError(409, m.activated_at ? "This member is already activated." : `This member can't be activated (status: ${m.status}).`);
+  if (m.status !== "awaiting_activation") throw httpError(409, m.activated_at ? "This member's subscription has already started." : m.status === "activating" ? "This member's subscription is being started." : `This member's subscription can't be started (status: ${m.status}).`);
   if (!m.stripe_customer_id) throw httpError(409, "This member has no Stripe customer yet.");
-  // Claim the row so two clicks can't create two subscriptions.
+  // Claim the row so the webhook, the welcome page and a click in /admin can't create two subscriptions.
   const claim = await query(`UPDATE beta_members SET status = 'activating', updated_at = now() WHERE id = $1 AND status = 'awaiting_activation'`, [id]);
-  if (!claim.rowCount) throw httpError(409, "This member is already being activated.");
+  if (!claim.rowCount) throw httpError(409, "This member's subscription is being started.");
   try {
     if (m.stripe_payment_method_id) {
       await stripe.customers.update(m.stripe_customer_id, { invoice_settings: { default_payment_method: m.stripe_payment_method_id } });
     }
+    const free = m.free_months || 0;
     const off = m.lock_months > 0 ? m.regular_cents - m.locked_cents : 0;
-    // A lock of 1 month is just the prepaid month; 0 means the locked price for good.
+    // A lock of 1 month is just the paid first month; 0 means the locked price for good.
     const monthly = m.lock_months === 0 ? m.locked_cents : m.regular_cents;
-    const coupon = off > 0 && m.lock_months > 1 ? await lockCoupon(off, m.lock_months) : null;
+    const coupon = off > 0 && m.lock_months > 1 ? await lockCoupon(off, m.lock_months + free) : null;
     const now = new Date();
+    const paidAt = m.paid_at ? new Date(m.paid_at) : now;
+    // The paid first month plus the free months. (If this is a late retry, at least an hour from now.)
+    const firstBill = new Date(Math.max(addMonths(paidAt, 1 + free).getTime(), now.getTime() + 3600_000));
     const sub = await stripe.subscriptions.create(
       {
         customer: m.stripe_customer_id,
         items: [{ price_data: { currency: "usd", product: await membershipProduct(), recurring: { interval: "month" }, unit_amount: monthly }, quantity: 1 }],
-        trial_end: Math.floor(addMonths(now, 1).getTime() / 1000), // the first month, already paid at checkout
+        trial_end: Math.floor(firstBill.getTime() / 1000),
         ...(coupon ? { discounts: [{ coupon }] } : {}),
-        description: "TogetherMore beta membership",
-        metadata: { source: "togethermore-beta", member_id: String(m.id) },
+        description: "TogetherMore founding membership",
+        metadata: { source: "togethermore-beta", member_id: String(m.id), free_months: String(free) },
       },
       { idempotencyKey: `tm-activate-${m.id}-${m.checkout_session_id}` },
     );
     const { rows: updated } = await query(
       `UPDATE beta_members SET status = $2, stripe_subscription_id = $3, activated_at = COALESCE(activated_at, $4),
-         current_period_end = $5, cancel_at_period_end = $6, lock_ends_at = $7, updated_at = now()
+         current_period_end = $5, cancel_at_period_end = $6, lock_ends_at = $7, first_bill_at = $8, updated_at = now()
        WHERE id = $1 RETURNING *`,
-      [m.id, sub.status, sub.id, now, periodEnd(sub), Boolean(sub.cancel_at_period_end), m.lock_months > 0 ? addMonths(now, m.lock_months) : null],
+      [m.id, sub.status, sub.id, now, periodEnd(sub), Boolean(sub.cancel_at_period_end),
+        m.lock_months > 0 ? addMonths(paidAt, m.lock_months + free) : null, firstBill],
     );
-    console.log(`billing: member #${m.id} activated (${sub.id.slice(0, 14)}…)`);
+    console.log(`billing: member #${m.id}'s subscription started (${sub.id.slice(0, 14)}…), first bill in ${1 + free} months`);
     return updated[0];
   } catch (err) {
     await query(`UPDATE beta_members SET status = 'awaiting_activation', updated_at = now() WHERE id = $1 AND status = 'activating'`, [id]);
@@ -289,14 +319,15 @@ async function syncSubscription(sub) {
   if (!rowCount) console.warn(`billing: no member for subscription ${sub.id.slice(0, 14)}…`);
 }
 
-// A first payment refunded in full (in the Stripe dashboard) before activation: they're no longer waiting.
+// A first payment refunded in full (in the Stripe dashboard) before the subscription started: they're no longer a member.
+// Once it has started, cancel the subscription in Stripe too (that arrives as customer.subscription.deleted).
 async function syncRefund(charge) {
   if (!charge.refunded || !charge.payment_intent) return;
   const { rowCount } = await query(
     `UPDATE beta_members SET status = 'refunded', updated_at = now() WHERE stripe_payment_intent_id = $1 AND status = 'awaiting_activation'`,
     [idOf(charge.payment_intent)],
   );
-  if (rowCount) console.log("billing: a first payment was refunded before activation");
+  if (rowCount) console.log("billing: a first payment was refunded before the subscription started");
 }
 
 // The Stripe product the subscriptions are for, created once with a fixed id.
@@ -342,10 +373,13 @@ function publicMember(m) {
     cancelAtPeriodEnd: m.cancel_at_period_end,
     currentPeriodEnd: m.current_period_end,
     lockEndsAt: m.lock_ends_at,
-    activated: Boolean(m.activated_at),
-    activatedAt: m.activated_at,
-    waiting: m.status === "awaiting_activation" || m.status === "activating",
-    terms: describe({ betaPriceCents: m.first_month_cents, lockedPriceCents: m.locked_cents, regularPriceCents: m.regular_cents, lockMonths: m.lock_months }),
+    started: Boolean(m.activated_at), // the subscription has started
+    startedAt: m.activated_at,
+    firstBillAt: m.first_bill_at, // the first payment after the paid month and the free months
+    waiting: m.status === "awaiting_activation" || m.status === "activating", // paid, subscription not started yet
+    access: Boolean(m.access_at), // beta access given in /admin
+    accessAt: m.access_at,
+    terms: describe({ betaPriceCents: m.first_month_cents, lockedPriceCents: m.locked_cents, regularPriceCents: m.regular_cents, lockMonths: m.lock_months, freeMonths: m.free_months }),
     live: LIVE.includes(m.status),
   };
 }

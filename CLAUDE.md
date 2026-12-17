@@ -177,6 +177,8 @@ when it stops the old container on each deploy. Through npm, that showed up as a
   **We do take a card** (the founding member's first month): never write "no credit card" or "free to join" on the page. Every
   button leads with "Become a founding member" and the regular price struck through; "or join the waitlist" is the quiet
   second option. The strikethrough needs $999 to be a real price they charge.
+  The hook (user, Dec 17): **founding members get into the beta first** (we're letting families in over the next 30 days)
+  and get **3 months free**; their membership starts the day they pay.
   The form asks "How much help do they need day to day?" (stored as `help`). Only the server-side forward to the old waitlist
   API turns that into its required `dementia` field (see README.md); keep that word out of the browser code.
 - Product decisions on record: if the loved one sincerely asks, the AI version says it's an AI. It gives no medical advice.
@@ -191,9 +193,12 @@ when it stops the old container on each deploy. Through npm, that showed up as a
   life" and "$499 lasts one year", then confirmed one year, so 12 is the default. Price changes apply to new members
   only. The page leads with the **founding-member offer** whenever the beta is open in /admin and founding spots are left
   (`/api/site` `foundingOpen`); without Stripe keys it says we'll email a payment link instead of showing a pay button
-  (`betaOpen` = payable). Checkout closes when `foundingSpots` people have paid. **Only the first month is charged at sign-up** (one-time payment, card saved; status `awaiting_activation`). The
-  other 11 months start when an admin clicks **Activate** in /admin → Members (user, Dec 16): that creates the
-  subscription with a 1-month trial (the prepaid month) and the lock coupon (`billing.mjs` → `activateMember`). Needs the site variables above, a Stripe webhook to `/api/stripe/webhook` and Stripe's customer portal turned on
+  (`betaOpen` = payable). Checkout closes when `foundingSpots` people have paid. **At sign-up they pay the first month** (one-time payment, card saved), and **the membership starts right away** (user,
+  Dec 17; this replaced "starts when an admin activates it"): `billing.mjs` → `startMembership` runs from the webhook or the
+  welcome page, whichever comes first, and creates the subscription with a trial of 1 + `freeMonths` months (default 3, so the
+  next payment is 4 months after paying) and the lock coupon for `lockMonths + freeMonths` months (12 paid months at $499 in
+  all). Beta access is separate: admins click **Give access** in /admin → Founding members (`access_at`); the welcome page
+  then links to the demo. "Start subscription" in /admin is only a retry for a start that failed. Needs the site variables above, a Stripe webhook to `/api/stripe/webhook` and Stripe's customer portal turned on
   (README.md). The demo doesn't read `beta_members` yet (link by `user_id` = the Clerk user id = `owner_id`).
 - **Clerk is live on the site** at front.entersky.org (Railway service "front"; the demo is app.entersky.org). The Clerk
   production instance's primary domain is `entersky.org`, with `app.` and `front.` as allowed subdomains. A production

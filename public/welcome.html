@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Urbanist:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/styles.css?v=11">
+  <link rel="stylesheet" href="/css/styles.css?v=12">
 </head>
 <body class="page">
   <header class="page__top container"><a href="/" aria-label="TogetherMore home"><img src="/images/logo.svg" alt="TogetherMore" width="150" height="50"></a></header>
@@ -29,6 +29,7 @@
       </div>
       <p class="welcome__terms" id="terms"></p>
       <p class="welcome__status" id="status"></p>
+      <p class="welcome__access" id="access"></p>
 
       <div id="account" class="welcome__step">
         <h2>Create your account</h2>
@@ -39,14 +40,14 @@
       <div id="ready" class="welcome__step" hidden>
         <h2>Your account is ready</h2>
         <div id="ready-waiting">
-          <p class="muted">We'll email you when we activate your beta account. Your first month starts that day. Then you'll record a short video and share a few stories, which takes about ten minutes.</p>
-          <p class="muted">Questions, or need to cancel before your beta starts? Email <a href="mailto:hello@togethermore.ai">hello@togethermore.ai</a>.</p>
+          <p class="muted">When you're in, you'll record a short video and share a few stories. It takes about ten minutes.</p>
+          <p class="muted">Questions? Email <a href="mailto:hello@togethermore.ai">hello@togethermore.ai</a>.</p>
         </div>
         <div id="ready-active" hidden>
-          <p class="muted">Next: record a short video and share a few stories. It takes about ten minutes.</p>
+          <p class="muted">You're in. Next: record a short video and share a few stories. It takes about ten minutes.</p>
           <p><a class="btn btn--brand btn--lg" id="go" href="#">Set up your companion <span class="btn__arrow" aria-hidden="true">→</span></a></p>
-          <p><a href="#" id="manage" class="link-btn">Manage billing or cancel</a></p>
         </div>
+        <p id="manage-row" hidden><a href="#" id="manage" class="link-btn">Manage billing or cancel</a></p>
       </div>
       <p class="muted" id="account-note" role="status"></p>
     </section>

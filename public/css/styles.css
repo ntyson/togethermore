@@ -624,3 +624,12 @@ html:not(.is-founding) .only-founding, html.is-founding .only-waitlist { display
 .founding .cta-alt { margin-top: 14px; }
 .sticky-cta s { opacity: 0.75; font-weight: 500; margin-left: 4px; }
 .offer__soon { font-weight: 600; margin: 6px auto 4px; max-width: 420px; }
+/* Founding members: early access and free months */
+.hero__kicker { margin: 28px 0 -14px; font-size: 17px; color: var(--muted); }
+.hero__kicker strong { color: var(--white); font-weight: 700; }
+.price-line__free, .price-tag__free { color: #9fe3bd; font-weight: 700; }
+.price-line__free { font-size: 18px; }
+.price-tag__free { font-size: 20px; }
+.offer__free { font-weight: 700; color: #1e8a52; font-size: 17px; margin: -2px 0 2px; }
+.welcome__access { font-weight: 600; font-size: 16px; max-width: 520px; margin: 10px auto 0; color: #9fe3bd; }
+.welcome__access:empty { display: none; }

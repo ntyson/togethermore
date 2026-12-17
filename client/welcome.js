@@ -1,8 +1,9 @@
-// /welcome: after paying the first beta month on Stripe (?session_id=…), or to manage a membership later.
-//   1. Confirm the payment (GET /api/beta/session).
+// /welcome: after paying the first month on Stripe (?session_id=…), or to manage a membership later.
+//   1. Confirm the payment (GET /api/beta/session). That also starts their subscription: the first month, then the
+//      free months, then the next payment.
 //   2. Create an account (or sign in) with Clerk: the same account the demo app uses.
-//   3. Link the payment to that account (POST /api/beta/link). Until an admin activates their beta, the page says
-//      we'll email them; once activated, it sends them to set up their companion and offers Stripe's billing page.
+//   3. Link the payment to that account (POST /api/beta/link). Until an admin gives them beta access, the page says
+//      founding members get in first and we'll email them; then it sends them to set up their companion.
 import { loadClerk, api, escapeHtml } from "./account.js";
 
 const $ = (id) => document.getElementById(id);
@@ -22,12 +23,18 @@ function renderMember(m) {
   $("lock").textContent = m.terms.lock[0].toUpperCase() + m.terms.lock.slice(1);
   $("terms").textContent = m.terms.terms;
   const day = (d) => new Date(d).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
-  $("status").textContent = m.waiting ? "Your first month is paid. It starts when we activate your beta account."
-    : m.activated ? `Your beta started on ${day(m.activatedAt)}.${m.lockEndsAt ? ` Your price is locked until ${day(m.lockEndsAt)}.` : ""}`
+  const free = m.terms.freeMonths ? `With ${m.terms.free} after your first month, your` : "Your";
+  const next = m.firstBillAt && new Date(m.firstBillAt) > new Date() ? m.firstBillAt : m.currentPeriodEnd;
+  $("status").textContent = m.waiting ? "Your first month is paid. We're starting your membership; this can take a minute."
+    : m.started ? `Your membership started on ${day(m.startedAt)}.${next ? ` ${free} next payment is on ${day(next)}.` : ""}${m.lockEndsAt ? ` Your founding price is locked until ${day(m.lockEndsAt)}.` : ""}`
     : "";
   if (m.cancelAtPeriodEnd) $("status").textContent += " Your membership is set to end at the close of this billing period.";
-  $("ready-waiting").hidden = Boolean(m.activated);
-  $("ready-active").hidden = !m.activated;
+  $("access").textContent = m.access ? "Your beta access is ready."
+    : m.live ? "Founding members get in first: we're letting families into the beta over the next 30 days, and we'll email you as soon as you're in."
+    : "";
+  $("ready-waiting").hidden = Boolean(m.access);
+  $("ready-active").hidden = !m.access;
+  $("manage-row").hidden = !m.started;
 }
 
 async function confirmPayment() {

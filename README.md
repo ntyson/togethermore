@@ -152,52 +152,64 @@ Without a database the count is `null` and both stay hidden.
 
 ### How the beta works
 
-The beta is sold as becoming a **founding member**. Every button on the page leads with it: "Become a founding member", the
-regular price struck through next to the founding price ("~~$999/mo~~ $499/mo, locked in for 12 months"), and a quieter "or
-join the waitlist" link. The form asks who it's for and who you are (saved to the waitlist), then goes straight to paying the
+The beta is sold as becoming a **founding member**, and the hook is **getting in first**: the beta opens soon, families are let
+in over the next 30 days, founding members first, and founding members get **3 months free**. Every button on the page leads
+with it: "Become a founding member", the regular price struck through next to the founding price ("~~$999/mo~~ $499/mo + 3
+months free"), and a quieter "or join the waitlist" link. The nav button says "Get early access". The form asks who it's for and who you are (saved to the waitlist), then goes straight to paying the
 first month. Skipping the payment, or using the waitlist link, leaves them on the waitlist; the waitlist link still offers the
 founding price after they join. The page never says "no credit card".
 
 - The strikethrough is only honest if **$999 a month is a real price you charge** (it's what founding members pay once their
-  lock ends). It comes from the regular price in `/admin`, as does "You save $6,000 over your first 12 months".
+  lock ends). It comes from the regular price in `/admin`, as does "You save $8,997 over your first 15 months" (the first month's
+  discount, the free months at the regular price, and 11 months at $499 instead of $999).
+- "Over the next 30 days" is plain text in `public/index.html` and `public/welcome.html`: change it there when the dates move.
 - `?preview=founding` on the page shows the founding version even when the beta is closed in `/admin`.
 - Analytics events carry `intent` (`founding` or `waitlist`), and the waitlist row's `source` says which button was used
   (`hero`, `founding`, `final`, `sticky`, `nav` lead to payment; `hero-waitlist`, `founding-waitlist`, `final-waitlist` are the
   waitlist links).
 
-1. **At sign-up, only the first month is charged** (a one-time Stripe payment; the card is saved for later). The member then
-   waits as *paid, waiting for activation*. Nothing else is charged and their months haven't started.
-2. **You activate them** in `/admin` → Members → **Activate**. Their prepaid first month starts that day. Monthly billing
-   starts one month later: the locked price for the rest of the lock, then the regular price.
+1. **At sign-up they pay the first month** (a one-time Stripe payment; the card is saved).
+2. **Their membership starts right away.** Their monthly subscription starts as soon as the payment goes through (from the
+   welcome page or Stripe's webhook, whichever comes first): the paid first month, then **3 free months**, so the **next
+   payment is 4 months after they paid**. Then $499 a month for 11 more months (12 paid months at the locked price in all),
+   then the regular price. Nobody has to click anything.
+3. **Beta access is separate.** In `/admin` → Founding members, click **Give access** when you let someone in (and email
+   them). Their welcome page then shows the link to set up their companion. Until then it says founding members get in first,
+   over the next 30 days.
 
-- Default prices (all editable in `/admin`): **$999 a month** regular, **$499** first month, **$499 a month locked for
-  12 months** (counting the first). The page and Stripe say exactly that: "$499 today for your first month, which starts
-  when we activate your beta account. After that, $499 a month for 11 more months, then $999 a month. Cancel any time."
-- *Months the price is locked* set to **0** means locked for as long as they stay a member.
-- Activation creates a monthly Stripe subscription. Its first month is a free trial (the month they already paid for). The
-  lock is a discount (a Stripe coupon) for the locked months, so the price goes up by itself when the lock ends.
-- **Price changes only apply to new members.** Everyone keeps the terms they paid for (stored on their row), whenever
-  they're activated.
-- After activation, members cancel any time from **Manage billing or cancel** on `/welcome` (Stripe's customer portal). They
-  keep access to the end of the month they paid for. Before activation there's nothing to cancel in Stripe: the page asks
-  them to email us. To refund a first payment, refund it in the Stripe dashboard; the member then shows as *refunded*.
+- Default prices (all editable in `/admin`): **$999 a month** regular, **$499** first month, **3 free months**, **$499 a
+  month for 12 paid months** (counting the first). The page and Stripe say exactly that: "$499 today covers your first month,
+  and founding members get 3 months free on top. Your membership starts today. Your next payment is in 4 months: $499 a month
+  for 11 months, then $999 a month. Cancel any time."
+- *Free months* set to **0** means the next payment is a month after paying. *Paid months at the locked price* set to **0**
+  means locked for as long as they stay a member.
+- The subscription's trial covers the paid month and the free months. The lock is a discount (a Stripe coupon) for the trial
+  plus the locked months, so the price goes up by itself when the lock ends.
+- If the subscription can't be started (e.g. Stripe declines), the member shows as *paid, subscription not started*, Stripe's
+  webhook keeps retrying, and `/admin` → Founding members has a **Start subscription** button. The next payment is still
+  counted from when they paid.
+- **Price changes only apply to new members.** Everyone keeps the terms they paid for (stored on their row).
+- Members cancel any time from **Manage billing or cancel** on `/welcome` (Stripe's customer portal). To refund someone,
+  refund the payment **and** cancel their subscription in the Stripe dashboard.
 - The page shows the founding offer while the beta is open in `/admin` and founding spots are left. Until Stripe is set up
   there's no pay button: the form says "Your place is saved. We'll email you a secure link to pay your first month", and the
   waitlist `source` tells you who came from a founding button. With the beta closed or full, the page offers the waitlist only.
 
 ### What happens after paying
 
-Stripe sends them to `/welcome`, which confirms the payment with Stripe and then asks them to **create their account** (Clerk,
-email prefilled). The payment is linked to that account. A payment is also linked automatically when someone signs in later
-with the same **verified** email. Until you activate them, the page says their first month is paid and that we'll email them
-when it starts (send that email yourself for now). Once activated, it shows the start date and when the lock ends, links to
-the demo app to set up their companion, and offers the billing page. The matching waitlist row is marked `beta` at payment.
+Stripe sends them to `/welcome`, which confirms the payment with Stripe (starting their subscription) and then asks them to
+**create their account** (Clerk, email prefilled). The payment is linked to that account. A payment is also linked
+automatically when someone signs in later with the same **verified** email. The page shows when their membership started,
+the date of their next payment, when the lock ends, and the billing page. Until you give them access it says founding
+members get in first and we'll email them (send that email yourself for now); after that it links to the demo app to set up
+their companion. The matching waitlist row is marked `beta` at payment.
 
 Paid members are in the **`beta_members` table**: email, `user_id` (their Clerk user id, the same id the demo uses as
-`owner_id`), Stripe ids, `status` (`pending` for a checkout not yet paid, `awaiting_activation`, then Stripe's subscription
-status: `trialing` during the prepaid month, `active`, `past_due`, `canceled`…; or `refunded`), the prices they locked in,
-`paid_at`, `activated_at`, `lock_ends_at` and `current_period_end`. The demo can look up a user's plan by `user_id` (not
-built yet; it doesn't check activation either).
+`owner_id`), Stripe ids, `status` (`pending` for a checkout not yet paid; `awaiting_activation` for a moment after paying,
+until the subscription starts; then Stripe's subscription status: `trialing` during the paid and free months, `active`,
+`past_due`, `canceled`…; or `refunded`), the prices and `free_months` they locked in, `paid_at`, `activated_at` (subscription
+started), `first_bill_at` (next payment after the free months), `access_at` (beta access given), `lock_ends_at` and
+`current_period_end`. The demo can look up a user's plan by `user_id` (not built yet; it doesn't check access either).
 
 ### Set it up on Railway (once)
 
@@ -239,12 +251,14 @@ id), unless you set up Clerk's satellite domains.
 
 For people whose verified email is in `ADMIN_EMAILS`:
 
-- **Overview**: waitlist size, beta members, monthly revenue from current members, open checkouts, and a setup checklist.
-- **Pricing & page**: first month, locked monthly price, regular price, months locked, beta open or closed, founding spots,
-  when the live count shows, signups from before the database, the demo's address. It previews the exact wording customers
-  will see. The page picks up changes within a minute.
-- **Waitlist** and **Members**: the latest entries, with CSV downloads. Members waiting for their beta have an
-  **Activate** button (it asks you to confirm and shows what they'll be billed). The overview shows how many are waiting.
+- **Overview**: waitlist size, founding members, how many are waiting for beta access, monthly revenue once free months end,
+  open checkouts, and a setup checklist.
+- **Pricing & page**: first month, locked monthly price, regular price, free months, paid months at the locked price, the
+  founding offer open or closed, founding spots, when the live count shows, signups from before the database, the demo's
+  address. It previews the exact wording customers will see. The page picks up changes within a minute.
+- **Waitlist** and **Founding members**: the latest entries, with CSV downloads. Founding members show their next payment and
+  a **Give access** button (founding members get into the beta first). A **Start subscription** button appears only if a
+  subscription didn't start by itself after paying.
 
 ## Analytics
 

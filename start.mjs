@@ -4,7 +4,7 @@
 //   /api/beta/*              paid beta: Stripe checkout, welcome page, account linking, billing portal (server/billing.mjs)
 //   /api/stripe/webhook      Stripe events
 //   /api/auth/config         what the browser needs to load Clerk (same Clerk app as the demo)
-//   /api/admin/*             the site's admin, for ADMIN_EMAILS (server/admin.mjs), incl. activating beta members
+//   /api/admin/*             the site's admin, for ADMIN_EMAILS (server/admin.mjs), incl. giving founding members beta access
 // It exits cleanly on SIGTERM so Railway doesn't mark the old deployment "crashed" on redeploy.
 import fs from "node:fs";
 import express from "express";
@@ -72,7 +72,8 @@ app.put("/api/admin/settings", wrap(admin.writeSettings));
 app.get("/api/admin/summary", wrap(admin.summary));
 app.get("/api/admin/waitlist", wrap(admin.waitlist));
 app.get("/api/admin/members", wrap(admin.members));
-app.post("/api/admin/members/:id/activate", wrap(admin.activate));
+app.post("/api/admin/members/:id/start", wrap(admin.start));
+app.post("/api/admin/members/:id/access", wrap(admin.giveAccess));
 
 app.use("/api", (_req, res) => res.status(404).json({ error: "Not found." }));
 app.use("/api", (err, _req, res, _next) => {

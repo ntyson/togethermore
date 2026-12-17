@@ -123,20 +123,26 @@
       }
     }
     var faq = document.querySelector("[data-faq-cost]");
+    var faqStart = document.querySelector("[data-faq-start]");
     if (!founding) {
       document.documentElement.classList.remove("is-founding");
       if (faq) faq.textContent = "Join the waitlist and we'll email you as soon as your spot opens, with our best price for founding families.";
+      if (faqStart) faqStart.textContent = "We're opening to families in stages. Join the waitlist and we'll email you as soon as your spot opens.";
       return;
     }
     if (!site || !site.terms) return; // no server: the page's own default prices stay
     var t = site.terms;
-    var values = { locked: t.locked, regular: t.regular, first: t.first, lock: t.lock, "lock-cap": t.lock.charAt(0).toUpperCase() + t.lock.slice(1), terms: t.terms };
+    var cap = function (x) { return x ? x.charAt(0).toUpperCase() + x.slice(1) : x; };
+    var values = { locked: t.locked, regular: t.regular, first: t.first, lock: t.lock, "lock-cap": cap(t.lock), terms: t.terms, free: t.free, "free-cap": cap(t.free) };
+    // Free months for founding members ("3 months free"): everything that mentions them hides when there are none.
+    document.querySelectorAll("[data-free-show]").forEach(function (el) { el.hidden = !t.freeMonths; });
     document.querySelectorAll("[data-price]").forEach(function (el) {
       var key = el.getAttribute("data-price");
       if (key === "save") el.textContent = t.save || ""; // empty when there's no saving to show
       else if (values[key]) el.textContent = values[key];
     });
-    if (faq) faq.textContent = "Founding members pay their first month when they join, and their price is " + t.lock + ": " + t.terms + " The regular price is " + t.regular + " a month. Not ready yet? Join the waitlist and decide later.";
+    if (faq) faq.textContent = "For founding members: " + t.terms + " The regular price is " + t.regular + " a month. Not ready yet? Join the waitlist and decide later.";
+    if (faqStart) faqStart.textContent = "The beta opens soon, and founding members get in first: we're letting families in over the next 30 days. Your membership starts the day you join" + (t.freeMonths ? ", and with " + t.free + " after your first month, your next payment is " + t.nextIn : "") + ". We'll email you as soon as you're in.";
   });
 
   if (/[?&]checkout=cancelled/.test(location.search)) {

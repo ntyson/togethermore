@@ -6,7 +6,8 @@ export const DEFAULTS = Object.freeze({
   regularPriceCents: 99900, // the monthly price after the beta / after the lock ends
   betaPriceCents: 49900, // the first month, paid at beta sign-up
   lockedPriceCents: 49900, // the monthly price while it's locked in
-  lockMonths: 12, // how many months (including the first) the locked price lasts; 0 = for as long as they stay a member
+  lockMonths: 12, // how many paid months (including the first) are at the locked price; 0 = for as long as they stay a member
+  freeMonths: 3, // free months founding members get after their first paid month (the next payment is 1 + this many months later)
   betaOpen: true, // false: no checkout, the page offers the free waitlist only
   foundingSpots: 1000,
   showCountFrom: 50, // hide the live signup count until it reaches this
@@ -19,6 +20,7 @@ const FIELDS = {
   betaPriceCents: cents,
   lockedPriceCents: cents,
   lockMonths: int(0, 120),
+  freeMonths: int(0, 12),
   betaOpen: (v) => (typeof v === "boolean" ? v : undefined),
   foundingSpots: int(1, 1_000_000),
   showCountFrom: int(0, 1_000_000),
@@ -37,6 +39,7 @@ const MESSAGES = {
   betaPriceCents: "Enter a price between $1 and $100,000.",
   lockedPriceCents: "Enter a price between $1 and $100,000.",
   lockMonths: "Enter a whole number of months from 0 to 120 (0 means for as long as they stay a member).",
+  freeMonths: "Enter a whole number of months from 0 to 12.",
   betaOpen: "Choose open or closed.",
   foundingSpots: "Enter a whole number from 1 to 1,000,000.",
   showCountFrom: "Enter a whole number from 0 to 1,000,000.",
@@ -101,36 +104,52 @@ export function money(c) {
   return "$" + (Number.isInteger(d) ? d.toLocaleString("en-US") : d.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 }
 
-/** The plain-language terms shown on the page, at checkout and on the welcome page. */
+/**
+ * The plain-language terms shown on the page, at checkout and on the welcome page. The membership starts the day they
+ * pay: the first month, then freeMonths free, so the next payment is 1 + freeMonths months later. The locked price
+ * covers lockMonths paid months (the first included); the free months come on top.
+ */
 export function describe(s) {
   const first = money(s.betaPriceCents);
   const locked = money(s.lockedPriceCents);
   const regular = money(s.regularPriceCents);
-  const start = `${first} today for your first month, which starts when we activate your beta account.`;
-  let lock, after;
+  const freeMonths = s.freeMonths || 0;
+  const free = freeMonths ? `${freeMonths} ${plural(freeMonths, "month")} free` : "";
+  const nextIn = freeMonths ? `in ${1 + freeMonths} months` : "in a month";
+  let lock, then;
   if (s.lockMonths === 0) {
     lock = "locked in for as long as you stay a member";
-    after = `After that, ${locked} a month for as long as you stay a member.`;
+    then = `: ${locked} a month for as long as you stay a member`;
   } else {
-    lock = `locked in for ${s.lockMonths} ${s.lockMonths === 1 ? "month" : "months"}`;
+    lock = `locked in for ${s.lockMonths} ${plural(s.lockMonths, "month")}`;
     const rest = s.lockMonths - 1;
-    after = rest > 0
-      ? `After that, ${locked} a month for ${rest} more ${rest === 1 ? "month" : "months"}, then ${regular} a month.`
-      : `After that, ${regular} a month.`;
+    then = rest > 0 ? `: ${locked} a month for ${rest} ${plural(rest, "month")}, then ${regular} a month` : `, at ${regular} a month`;
   }
-  return { first, locked, regular, lock, save: savings(s), terms: `${start} ${after} Cancel any time.` };
+  const start = freeMonths
+    ? `${first} today covers your first month, and founding members get ${free} on top.`
+    : `${first} today covers your first month.`;
+  return {
+    first, locked, regular, lock, free, freeMonths, nextIn,
+    save: savings(s),
+    terms: `${start} Your membership starts today. Your next payment is ${nextIn}${then}. Cancel any time.`,
+  };
 }
 
-/** What a founding member saves against the regular price ("You save $6,000 over your first 12 months."), or "" if nothing. */
+const plural = (n, word) => (n === 1 ? word : word + "s");
+
+/** What a founding member saves against the regular price ("You save $8,997 over your first 15 months."), or "". */
 function savings(s) {
+  const free = s.freeMonths || 0;
   const perMonth = s.regularPriceCents - s.lockedPriceCents;
   if (s.lockMonths === 0) {
     // Every month at the locked price saves perMonth. Only say so if the first month saves at least as much.
-    return perMonth > 0 && s.betaPriceCents <= s.lockedPriceCents ? `You save ${money(perMonth)} every month.` : "";
+    if (perMonth > 0 && s.betaPriceCents <= s.lockedPriceCents) return `You save ${money(perMonth)} every month${free ? `, plus ${free} ${plural(free, "month")} free` : ""}.`;
+    return "";
   }
-  const total = (s.regularPriceCents - s.betaPriceCents) + perMonth * (s.lockMonths - 1);
+  const total = (s.regularPriceCents - s.betaPriceCents) + s.regularPriceCents * free + perMonth * (s.lockMonths - 1);
+  const months = s.lockMonths + free;
   if (total <= 0) return "";
-  return s.lockMonths === 1 ? `You save ${money(total)} on your first month.` : `You save ${money(total)} over your first ${s.lockMonths} months.`;
+  return months === 1 ? `You save ${money(total)} on your first month.` : `You save ${money(total)} over your first ${months} months.`;
 }
 
 function cents(v) {
