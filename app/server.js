@@ -28,6 +28,7 @@ import { buildSystemPrompt } from "./lib/persona.js";
 import { People, TOPICS, addEntries, addCallNote, callNotesFor, cleanFields, coverage, lovedOneLabel } from "./lib/people.js";
 import { interview, learnFromCall, summarize } from "./lib/memory.js";
 import { SentenceSplitter } from "./lib/sentences.js";
+import { prepareTrainingVideo } from "./lib/trainvideo.js";
 import { Usage, elevenLabsAccount, anamAccount, anthropicAccount, clearLiveCache } from "./lib/usage.js";
 import { AUTH_MODE, ADMIN_EMAILS, authMiddleware, requireAdmin, canAccess, clerkClient, getUserProfile, forgetUser, profile } from "./lib/auth.js";
 
@@ -241,6 +242,30 @@ app.get("/api/clones/:id/photo", async (req, res) => {
   res.type(photo.mimetype).send(photo.buffer);
 });
 
+// The uploaded training video, cleaned up for Tavus (trimmed to 30 s talking + 30 s still, constant
+// 30 fps H.264, SDR), then kept in the database. Resolves to the file name Tavus should download;
+// the original if the clean-up isn't possible.
+async function prepareAndKeep(cloneId, file, { talkSeconds, checks } = {}) {
+  let name = file.filename;
+  const prepared = await prepareTrainingVideo(file.path, { talkSeconds: Number(talkSeconds) || null }).catch((err) => (console.warn("training video", err), null));
+  let camera = null;
+  try {
+    camera = checks ? JSON.parse(checks) : null;
+  } catch {}
+  if (prepared) {
+    await store.patch(cloneId, (c) => {
+      if (c.video?.file !== file.filename) return; // replaced meanwhile
+      c.video = { ...c.video, file: prepared.name, bytes: prepared.info.bytes, mimetype: "video/mp4", original: { bytes: file.size, mimetype: file.mimetype }, prepared: prepared.info, camera };
+    });
+    await fs.rm(file.path, { force: true });
+    name = prepared.name;
+  } else if (camera) {
+    await store.patch(cloneId, (c) => c.video && (c.video.camera = camera)).catch(() => {});
+  }
+  store.keepVideo(name).catch((err) => console.error("saving the training video failed", err));
+  return name;
+}
+
 app.post(
   "/api/clones",
   createUpload.fields([{ name: "video", maxCount: 1 }, { name: "photo", maxCount: 1 }, { name: "voice", maxCount: 1 }]),
@@ -336,14 +361,16 @@ app.post(
       };
       await store.save(clone, photo);
       res.status(201).json(publicClone(clone));
-      // Into the database for safekeeping. Tavus can start downloading meanwhile: until the copy is
-      // done, /media serves the local file.
-      if (keepVideo) store.keepVideo(video.filename).catch((err) => console.error("saving the training video failed", err));
+      // Trim and re-encode the video the way Tavus trains best (lib/trainvideo.js), then into the
+      // database for safekeeping. Tavus can start downloading meanwhile: until the copy is done,
+      // /media serves the local file.
+      const tavusVideo = keepVideo ? prepareAndKeep(clone.id, video, { talkSeconds: b.talkSeconds, checks: b.cameraChecks }) : null;
       if (clone.faces.anam?.status === "creating") usage.record("anam", "avatar", 1, who(clone));
       if (clone.faces.tavus?.status === "creating") usage.record("tavus", "face", 1, who(clone));
 
       // Build both faces in the background; the talk page polls for progress.
-      startFaceJobs({ store, clone, still: photo, videoUrl: video ? `${publicBase(req)}/media/${video.filename}` : null }).catch((err) =>
+      const base = publicBase(req);
+      startFaceJobs({ store, clone, still: photo, videoUrl: tavusVideo ? tavusVideo.then((name) => `${base}/media/${name}`) : null }).catch((err) =>
         console.error("face jobs failed", err),
       );
     } catch (err) {
@@ -388,9 +415,10 @@ app.post("/api/clones/:id/faces/tavus/retry", createUpload.single("video"), asyn
     });
     used = true;
     res.json(publicClone(updated));
-    if (upload) store.keepVideo(upload.filename).catch((err) => console.error("saving the training video failed", err));
+    const ready = upload ? prepareAndKeep(clone.id, upload, {}) : Promise.resolve(name);
     usage.record("tavus", "face", 1, who(updated));
-    startTavusJob({ store, id: clone.id, label: `${clone.name}-${clone.id.slice(0, 8)}`, videoUrl: `${publicBase(req)}/media/${name}` }).catch((err) =>
+    const base = publicBase(req);
+    startTavusJob({ store, id: clone.id, label: `${clone.name}-${clone.id.slice(0, 8)}`, videoUrl: ready.then((n) => `${base}/media/${n}`) }).catch((err) =>
       console.error("tavus retry failed", err),
     );
   } catch (err) {

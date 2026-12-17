@@ -51,9 +51,10 @@ export function startFaceJobs({ store, clone, still, videoUrl }) {
 }
 
 // Send the training video to Tavus. Used at creation and by "Retry HD face".
+// videoUrl may be a promise: the training video is cleaned up first (lib/trainvideo.js).
 export function startTavusJob({ store, id, label, videoUrl }) {
-  return tavus
-    .createFace({ name: label, videoUrl })
+  return Promise.resolve(videoUrl)
+    .then((url) => tavus.createFace({ name: label, videoUrl: url }))
     .then((face) =>
       store.patch(id, (c) => {
         c.faces.tavus = { status: "training", faceId: face.face_id, startedAt: c.faces.tavus.startedAt, checkedAt: null };

@@ -112,13 +112,20 @@ integration. There is no Railway CLI or token in our dev sessions, so deploys on
      same turns. Profile pages show the notes under "Recent calls". (Before this, the browser sent the transcript with
      `sendBeacon`, which can't carry the Clerk token, so calls likely weren't being filed in production.)
    - AI versions made before profiles existed were converted at startup (`migrateToProfiles` in `server.js`).
-1. **Capture** (`/create`): consent → **one video** (read a script for 30–90 s, then sit still for 30 s; recorded in the browser
-   or uploaded from a phone) → stories and speaking style.
+1. **Capture** (`/create`): consent → **one video** (read a script for 30–75 s, then sit still for 30 s; recorded in the browser
+   or uploaded from a phone) → stories and speaking style. Recording follows Tavus' Phoenix-4.5 video rules: the script and
+   the still-part cue sit in a **teleprompter pinned to the top of the screen** (right under the webcam, so the face isn't
+   trained looking down), the self-view dims during the still part, live checks show resolution, real frame rate (Tavus needs
+   25+ fps; webcams slow down in dim rooms) and light on the face (dark or backlit), and it records at 12 Mbps.
 2. **Clone**, all from that one video:
    - **Voice:** ElevenLabs Instant Voice Clone. Ready in seconds.
    - **Quick face:** Anam Cara-4 from a still frame. About a minute, no watermark.
    - **HD face:** Tavus Phoenix-4.5 from the video. A watermarked preview in minutes, full HD after a few hours of training.
-     Needs a video of **1080p or higher**. Tavus downloads it from `/media/<random>.mp4`. Training videos are **kept 7 days** (for HD retries or reuse), then
+     Needs a video of **1080p or higher**. Before Tavus gets it, `lib/trainvideo.js` (ffmpeg from `ffmpeg-static`) trims it to
+     **the last 30 s of talking + the 30 s still part** (split known for recordings, found by silence detection for uploads) and
+     re-encodes it to constant 30 fps H.264 MP4, SDR (iPhone HDR is tone-mapped, `.mov` converted), short side ≤ 1080. About
+     30–60 s; if it fails the original goes. The result is in the clone's `video.prepared`.
+     Tavus downloads it from `/media/<random>.mp4`. Training videos are **kept 7 days** (for HD retries or reuse), then
      deleted by an hourly sweep (`sweepOldVideos` in `lib/faces.js`).
 3. **Talk** (`/talk/:id`): the browser detects speech → server transcribes it (ElevenLabs Scribe) → Claude replies
    (`claude-opus-5-5`, streamed) → each sentence is spoken in the cloned voice → the best ready face lip-syncs it:

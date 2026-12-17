@@ -41,6 +41,10 @@ product decision differs.
   end of each reply.
 - **Simli (legacy):** the browser feeds PCM to `simli-client`. It's only used for new AI versions when neither Anam nor Tavus is set.
 
+Before that, `lib/trainvideo.js` cleans the video up with ffmpeg (`ffmpeg-static`): trimmed to the last 30 s of talking +
+the 30 s still part (Tavus' recording structure), constant 30 fps H.264 + AAC MP4, HDR tone-mapped to SDR, short side capped
+at 1080. If ffmpeg is missing or fails, the original video is sent as before.
+
 Tavus has to **download** the training video, so the server serves it at `/media/<64 random hex chars>.mp4`. That path
 is exempt from the demo password. Training videos are kept for **7 days** (so the HD face can be retried or the video
 reused), then deleted by an hourly sweep. Deleting an AI version deletes its video at once.
@@ -133,6 +137,7 @@ Calls get both Life Stories in the prompt: the summary (rewritten after each tra
 | `lib/db.js` | Postgres connection and schema; JSON-document tables with row-locked read-modify-write (file fallback without `DATABASE_URL`) |
 | `lib/calllog.js` | Call logs: each call's timeline from the browser and the server (`calls`, `call_events`), kept 30 days; read at /admin → Calls |
 | `lib/import-files.js` | One-time import of the old `DATA_DIR` files into Postgres |
+| `lib/trainvideo.js` | Trims and re-encodes the training video into the shape Tavus trains best from |
 | `lib/store.js` | AI versions, photos, and training videos (stored in 4 MB chunks, served with Range support) |
 | `public/create.html`, `public/create.js` | Capture wizard (guided talk-then-still recording, or upload) |
 | `public/shared/video.js` | Recording format choice, still-frame grab, audio extraction from an uploaded video |

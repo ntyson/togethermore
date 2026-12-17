@@ -25,6 +25,8 @@ const MEANING = {
   "face.error": "Face error",
   "face.audioError": "Couldn't send audio to the face",
   "face.switch": "Switched face",
+  "tavus.video": "HD face video track arrived",
+  "tavus.videoSize": "HD face video size after 10 s",
   listening: "Listening for speech",
   "vad.ready": "Voice detector ready (Silero)",
   "vad.fallback": "Voice model didn't load, using the loudness detector",
