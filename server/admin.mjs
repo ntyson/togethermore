@@ -1,7 +1,8 @@
 // /api/admin/*: the site's admin (requireAdmin is applied by the router in start.mjs).
 import { pool, query } from "./db.mjs";
 import { getSettings, validate, saveSettings, describe, DEFAULTS } from "./settings.mjs";
-import { billingStatus, startMembership, BILLING, LIVE } from "./billing.mjs";
+import { billingStatus, retryPayment, cancelMembership, findPlan, LIVE } from "./billing.mjs";
+import { configured, mode, EpdError } from "./epd.mjs";
 import { AUTH_MODE } from "./auth.mjs";
 
 export async function me(req, res) {
@@ -28,30 +29,74 @@ export async function summary(_req, res) {
     `SELECT
       (SELECT count(*)::int FROM waitlist) AS waitlist,
       (SELECT count(*)::int FROM waitlist WHERE created_at > now() - interval '7 days') AS waitlist_7d,
-      (SELECT count(*)::int FROM beta_members WHERE status = ANY($2::text[])) AS members,
-      (SELECT count(*)::int FROM beta_members WHERE status IN ('awaiting_activation', 'activating')) AS not_started,
-      (SELECT count(*)::int FROM beta_members WHERE status = ANY($2::text[]) AND access_at IS NULL) AS no_access,
+      (SELECT count(*)::int FROM beta_members WHERE status = ANY($1::text[])) AS members,
+      (SELECT count(*)::int FROM beta_members WHERE status = 'past_due') AS payment_problems,
+      (SELECT count(*)::int FROM beta_members WHERE status = ANY($1::text[]) AND access_at IS NULL) AS no_access,
       (SELECT count(*)::int FROM beta_members WHERE status = 'pending' AND created_at > now() - interval '1 day') AS checkouts_open,
-      (SELECT COALESCE(sum(CASE WHEN lock_ends_at IS NULL OR lock_ends_at > now() THEN locked_cents ELSE regular_cents END), 0)::bigint
-         FROM beta_members WHERE status = ANY($1::text[])) AS mrr_cents`,
-    [BILLING, LIVE],
+      (SELECT COALESCE(sum(CASE WHEN lock_months = 0 OR lock_ends_at > now() THEN locked_cents ELSE regular_cents END), 0)::bigint
+         FROM beta_members WHERE status = ANY($1::text[]) AND NOT cancel_at_period_end) AS mrr_cents`,
+    [LIVE],
   );
   res.json({ database: true, ...rows[0], mrr_cents: Number(rows[0].mrr_cents) });
 }
 
-/** POST /api/admin/members/:id/start: start a paid member's subscription, if it didn't start by itself after paying. */
+/** GET /api/admin/epd: is EPD set up for today's prices (a monthly plan at the price new members will be billed)? */
+export async function epdCheck(_req, res) {
+  if (!configured()) return res.json({ configured: false });
+  const s = await getSettings();
+  const cents = s.lockMonths === 0 ? s.lockedPriceCents : s.regularPriceCents;
+  try {
+    const plan = await findPlan(cents, { fresh: true });
+    res.json({ configured: true, mode: mode(), planCents: cents, plan: plan ? { id: plan.id, name: plan.name } : null });
+  } catch (err) {
+    res.json({ configured: true, mode: mode(), planCents: cents, error: epdMessage(err) });
+  }
+}
+
+/**
+ * POST /api/admin/members/:id/start: retry a member's failed payment, or start monthly billing that's due but didn't
+ * start by itself (e.g. there was no matching plan in EPD). 402 if the card was declined again.
+ */
 export async function start(req, res) {
   if (!/^\d{1,18}$/.test(req.params.id)) return res.status(404).json({ error: "There's no such member." });
+  const m = await memberAction(res, () => retryPayment(req.params.id));
+  if (!m) return;
+  console.log(`admin: member #${m.id}'s payment retried by ${req.user.local ? "local admin" : "an admin"}: ${m.status}`);
+  const row = Object.fromEntries(MEMBER_COLS.map((c) => [c, m[c]]));
+  if (m.status === "past_due") return res.status(402).json({ error: `Declined: ${m.last_payment_error || "the card was declined"}.`, member: row });
+  res.json({ member: row });
+}
+
+/** POST /api/admin/members/:id/cancel: end a membership now. EPD stops billing them. (Refunds are made in EPD's portal.) */
+export async function cancel(req, res) {
+  if (!/^\d{1,18}$/.test(req.params.id)) return res.status(404).json({ error: "There's no such member." });
+  const m = await memberAction(res, () => cancelMembership(req.params.id, { immediately: true }));
+  if (!m) return;
+  console.log(`admin: member #${m.id}'s membership canceled by ${req.user.local ? "local admin" : "an admin"}`);
+  res.json({ member: Object.fromEntries(MEMBER_COLS.map((c) => [c, m[c]])) });
+}
+
+async function memberAction(res, fn) {
+  if (!pool) {
+    res.status(503).json({ error: "There's no database. Set DATABASE_URL." });
+    return null;
+  }
   try {
-    const m = await startMembership(req.params.id);
-    console.log(`admin: member #${m.id}'s subscription started by ${req.user.local ? "local admin" : "an admin"}`);
-    res.json({ member: Object.fromEntries(MEMBER_COLS.map((c) => [c, m[c]])) });
+    return await fn();
   } catch (err) {
-    if (err.status) throw err;
-    if (err.type && String(err.type).startsWith("Stripe")) return res.status(502).json({ error: `Stripe said: ${err.message}` });
+    if (err.expose) {
+      res.status(err.status).json({ error: err.message });
+      return null;
+    }
+    if (err instanceof EpdError) {
+      res.status(502).json({ error: epdMessage(err) });
+      return null;
+    }
     throw err;
   }
 }
+
+const epdMessage = (err) => (err instanceof EpdError ? `EPD said: ${err.message}${err.requestId ? ` (request ${err.requestId})` : ""}` : err.message);
 
 /** POST /api/admin/members/:id/access: record that a founding member has been given beta access. */
 export async function giveAccess(req, res) {
@@ -68,7 +113,10 @@ export async function giveAccess(req, res) {
 }
 
 const WAITLIST_COLS = ["id", "created_at", "name", "email", "care_name", "care_age", "help", "status", "source", "utm_source", "utm_medium", "utm_campaign", "referrer", "landing_page", "submissions"];
-const MEMBER_COLS = ["id", "created_at", "paid_at", "activated_at", "first_bill_at", "access_at", "name", "email", "status", "cancel_at_period_end", "current_period_end", "first_month_cents", "locked_cents", "regular_cents", "lock_months", "free_months", "lock_ends_at", "user_id", "stripe_customer_id", "stripe_subscription_id"];
+const MEMBER_COLS = ["id", "created_at", "paid_at", "activated_at", "first_bill_at", "access_at", "name", "email", "phone", "status",
+  "cancel_at_period_end", "current_period_end", "canceled_at", "first_month_cents", "locked_cents", "regular_cents", "lock_months", "free_months",
+  "lock_ends_at", "card_brand", "card_last4", "last_payment_error", "bill_attempts", "next_attempt_at", "user_id", "epd_customer_id",
+  "epd_order_id", "epd_subscription_id"];
 
 export const waitlist = listing("waitlist", WAITLIST_COLS, "");
 export const members = listing("beta_members", MEMBER_COLS, "WHERE status <> 'pending'");

@@ -15,7 +15,7 @@ Current goal: sign up the **first 1,000 families** (the "Founding 1,000" waitlis
 
 | Folder | What it is | Stack | Railway service |
 | --- | --- | --- | --- |
-| `/` (repo root, files in `public/`) | **Marketing + waitlist site**: the sales pitch for the Founding 1,000, the paid beta (Stripe), accounts (Clerk) and `/admin` | Static landing page served by an Express server (`start.mjs` + `server/`); account pages bundled from `client/` by esbuild | Root Directory `/` |
+| `/` (repo root, files in `public/`) | **Marketing + waitlist site**: the sales pitch for the Founding 1,000, the paid beta (Easy Pay Direct), accounts (Clerk) and `/admin` | Static landing page served by an Express server (`start.mjs` + `server/`); account pages bundled from `client/` by esbuild | Root Directory `/` |
 | `app/` | **Clone demo**: record a video, then have a live video call with the AI version | Node 20+, Express 5, ES modules; browser bundle built with esbuild | Root Directory `/app` |
 
 Both deploy from the **`main`** branch of GitHub `ntyson/togethermore`, as two services in the Railway project
@@ -34,14 +34,16 @@ integration. There is no Railway CLI or token in our dev sessions, so deploys on
 
 ```
 /                         marketing site (see README.md)
-├── package.json          dependencies (express, serve-handler, pg, stripe, @clerk/*, esbuild); `npm run build` bundles client/
-├── start.mjs             site server (Express): /api/waitlist, /api/site, /api/beta/*, /api/stripe/webhook, /api/admin/*, then public/
+├── package.json          dependencies (express, serve-handler, pg, @clerk/*, esbuild); `npm run build` bundles client/
+├── start.mjs             site server (Express): /api/waitlist, /api/site, /api/beta/*, /api/epd/webhook, /api/admin/*, then public/
 ├── railway.json          build (npm run build) + start command + health check "/"
 ├── server/
 │   ├── db.mjs            Postgres pool (same DATABASE_URL as the demo); site tables `waitlist`, `beta_members`, plus `settings` key 'site'
 │   ├── waitlist.mjs      checks signups, saves them to `waitlist`, forwards to the old waitlist API; live signup count
-│   ├── settings.mjs      admin-editable prices and page settings, and the price wording ("$499 today, then …")
-│   ├── billing.mjs       Stripe: beta checkout, webhook, welcome confirmation, linking a payment to a Clerk user, billing portal
+│   ├── settings.mjs      admin-editable prices and page settings
+│   ├── terms.mjs         the price in plain words ("Founding member price: $499 a month for your first 12 months…"), also bundled into /admin's preview
+│   ├── epd.mjs           Easy Pay Direct API client (keys, idempotency keys, webhook signatures)
+│   ├── billing.mjs       founding members: card checkout, hourly billing check (starts EPD subscriptions after the free months), webhook, linking to a Clerk user, update card, cancel
 │   ├── auth.mjs          Clerk on the server (same app as the demo), ADMIN_EMAILS
 │   └── admin.mjs         /api/admin: settings, summary, waitlist and members (JSON or CSV)
 ├── client/               browser code for /welcome, /admin, /sign-in (bundled into public/build/, not in git)
@@ -53,7 +55,8 @@ integration. There is no Railway CLI or token in our dev sessions, so deploys on
 │   ├── css/styles.css
 │   ├── js/config.js      ← editable settings: waitlist endpoint, founding counter (spotsClaimed), share text
 │   ├── js/main.js        nav, reveals, live count + beta prices from /api/site, modal helper, share links, analytics events
-│   ├── js/waitlist.js    two-step waitlist form (who it's for, then you) → POST /api/waitlist, then the beta offer → Stripe
+│   ├── js/waitlist.js    two-step waitlist form (who it's for, then you) → POST /api/waitlist, then the beta offer: card form → POST /api/beta/checkout
+│   ├── js/card.js        EPD's secure card field (EPD Elements iframe); the card never reaches our server, only a one-time token
 │   └── images/, videos/, serve.json (page addresses, no directory listings, headers)
 └── app/                  clone demo (see app/README.md for full detail)
     ├── server.js         Express: API, video upload, face sessions, streaming turns (NDJSON)
@@ -124,7 +127,7 @@ integration. There is no Railway CLI or token in our dev sessions, so deploys on
 | Service | Variables |
 | --- | --- |
 | Demo (`/app`) | `ANTHROPIC_API_KEY`, `ELEVENLABS_API_KEY`, `ANAM_API_KEY`, `TAVUS_API_KEY`, `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `ADMIN_EMAILS`, `DATABASE_URL=${{Postgres.DATABASE_URL}}` (optional: `DATA_DIR=/data`, `MAX_AI_VERSIONS_PER_USER`, `DEMO_PASSWORD` (used only without Clerk), `SIMLI_API_KEY`, `PUBLIC_URL`, `CLAUDE_MODEL`, `CLAUDE_FAST` (`off` to stop Claude fast mode), `ANAM_AVATAR_MODEL`, `ANTHROPIC_ADMIN_KEY` (an Admin API key, only so /admin → Spending can show the real Anthropic bill)) |
-| Site (`/`) | `DATABASE_URL=${{Postgres.DATABASE_URL}}` (the same database as the demo), `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `ADMIN_EMAILS` (same values as the demo), `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` (optional: `PUBLIC_SITE_URL`, `APP_URL`, `WAITLIST_FORWARD_URL`, `off` to stop forwarding to the old waitlist API) |
+| Site (`/`) | `DATABASE_URL=${{Postgres.DATABASE_URL}}` (the same database as the demo), `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `ADMIN_EMAILS` (same values as the demo), `EPD_SECRET_KEY`, `EPD_PUBLISHABLE_KEY`, `EPD_WEBHOOK_SECRET` (optional: `APP_URL`, `WAITLIST_FORWARD_URL`, `off` to stop forwarding to the old waitlist API; test-only: `EPD_API_BASE`, `EPD_JS_URL`, `BILLING_SWEEP_DELAY_MS`, `BILLING_SWEEP_EVERY_MS`) |
 
 **Data lives in Postgres** (one Postgres service in the Railway project, shared: the site writes the `waitlist` and
 `beta_members` tables and `settings` key `site`, the demo the tables below; both get `DATABASE_URL` as a reference variable). Tables: `clones`, `people` (JSON documents in a `data` column, plus `owner_id` etc. for queries), `photos`,
@@ -146,7 +149,7 @@ when it stops the old container on each deploy. Through npm, that showed up as a
 | Tavus | HD face (echo mode) | https://docs.tavus.io (index: `/llms.txt`, API: `/openapi.yaml`) |
 | Simli | Legacy face | https://docs.simli.com |
 | Postgres (Railway) | Site sign-ups (`waitlist`) and paid beta members (`beta_members`) | See README.md → Waitlist database |
-| Stripe | Paid beta: first month at checkout, then a monthly subscription with the price locked by a coupon | README.md → Paid beta, accounts and admin. Stripe's hosts aren't on the dev network allowlist: test with a fake (`STRIPE_API_BASE`) |
+| Easy Pay Direct (EPD Commerce API) | Paid beta: card field (EPD Elements), first month as an order, then a monthly subscription (started by our hourly check when the free months end) on a regular-price plan with a coupon for the locked months | https://docs.epd.com (pages as `<path>.md`). README.md → Paid beta, accounts and admin. `api.epd.com` and `js.epd.com` aren't on the dev network allowlist (docs.epd.com is): test with a fake (`EPD_API_BASE`, `EPD_JS_URL`). Stripe was removed in Dec 2026, before anyone paid through it |
 | Clerk | Sign-in on both the site and the demo (one Clerk app, so one user id across both) | https://clerk.com/docs |
 | Old waitlist API | Every sign-up is also forwarded to it, server-side | `POST https://api.iankoncevich.com/api/waitlist/submit-lead.php` (see README.md) |
 
@@ -187,19 +190,26 @@ when it stops the old container on each deploy. Through npm, that showed up as a
 ## Status / open items (update this as things change)
 
 - The marketing site is live on Railway from `main`.
-- **Paid beta, site accounts and site `/admin`** are built and tested with fakes (fake Stripe API, fake Clerk tokens,
-  local Postgres, headless Chromium), not yet with real Stripe or Clerk. Prices live in `/admin` (defaults: $999/mo
-  regular, $499 first month, $499/mo locked for 12 months; `lockMonths` 0 = for life). The user said both "locked in for
-  life" and "$499 lasts one year", then confirmed one year, so 12 is the default. Price changes apply to new members
-  only. The page leads with the **founding-member offer** whenever the beta is open in /admin and founding spots are left
-  (`/api/site` `foundingOpen`); without Stripe keys it says we'll email a payment link instead of showing a pay button
-  (`betaOpen` = payable). Checkout closes when `foundingSpots` people have paid. **At sign-up they pay the first month** (one-time payment, card saved), and **the membership starts right away** (user,
-  Dec 17; this replaced "starts when an admin activates it"): `billing.mjs` → `startMembership` runs from the webhook or the
-  welcome page, whichever comes first, and creates the subscription with a trial of 1 + `freeMonths` months (default 3, so the
-  next payment is 4 months after paying) and the lock coupon for `lockMonths + freeMonths` months (12 paid months at $499 in
-  all). Beta access is separate: admins click **Give access** in /admin → Founding members (`access_at`); the welcome page
-  then links to the demo. "Start subscription" in /admin is only a retry for a start that failed. Needs the site variables above, a Stripe webhook to `/api/stripe/webhook` and Stripe's customer portal turned on
-  (README.md). The demo doesn't read `beta_members` yet (link by `user_id` = the Clerk user id = `owner_id`).
+- **Paid beta, site accounts and site `/admin`** run on **Easy Pay Direct** (user, Dec 17: "completely remove stripe"). Built
+  and tested with fakes (fake EPD API and card field, fake Clerk tokens, local Postgres, headless Chromium), not yet with real
+  EPD or Clerk. Prices live in `/admin` (defaults: $999/mo regular, $499 first month, $499/mo for 12 paid months; `lockMonths`
+  0 = for life). The user said both "locked in for life" and "$499 lasts one year", then confirmed one year, so 12 is the
+  default. **Wording (user, Dec 17): make it clear the founding price is $499 a month for the first 12 months**: every price
+  line says "$499/mo for your first 12 months + 3 months free", and the terms start "Founding member price: …". Price changes
+  apply to new members only. The page leads with the **founding-member offer** whenever the beta is open in /admin and
+  founding spots are left (`/api/site` `foundingOpen`); without EPD keys it says we'll email a payment link instead of showing
+  the card form (`betaOpen` = payable). Checkout closes when `foundingSpots` people have paid. **At sign-up they pay the
+  first month** (an EPD order; EPD requires a mobile phone per customer, so the form asks for one), and **the membership
+  starts right away** (user, Dec 17): 3 free months after the paid month, so the next payment is 4 months after paying. EPD
+  has **no free trials**, so `billing.mjs` → `runSweep` (hourly) creates each member's EPD subscription when the free months
+  end, on a portal-made plan at the regular price with an amount-off coupon (`TMLOCK-<off>-<cycles>`) for the remaining
+  locked months. **That plan must exist in EPD (Subscription Templates); /admin → Overview warns if it doesn't.** A declined
+  first monthly payment → `past_due`, retried after 1, 3, 7 days; a card update on /welcome retries at once. EPD has no
+  customer portal and can only cancel immediately, so /welcome has our own Update card / Cancel and the member keeps access
+  until their paid time ends. Beta access is separate: admins click **Give access** in /admin → Founding members
+  (`access_at`); the welcome page then links to the demo. Needs the site variables above, an EPD webhook to
+  `/api/epd/webhook` and the plan (README.md). The demo doesn't read `beta_members` yet (link by `user_id` = the Clerk user
+  id = `owner_id`).
 - **Clerk is live on the site** at front.entersky.org (Railway service "front"; the demo is app.entersky.org). The Clerk
   production instance's primary domain is `entersky.org`, with `app.` and `front.` as allowed subdomains. A production
   publishable key decodes to its Clerk server (`pk_live_` + base64 of `clerk.<domain>$`); `server/auth.mjs` checks it

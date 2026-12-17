@@ -1,7 +1,8 @@
 // /admin: the marketing site's admin. Prices, lock and free months, the page's counters, waitlist signups and founding
-// members (give beta access, start a subscription that didn't start by itself).
+// members (give beta access, retry a failed payment, cancel). Payments go through Easy Pay Direct (EPD).
 // Signed in with Clerk (the demo's Clerk app); only verified ADMIN_EMAILS get in (checked on the server).
 import { loadClerk, authConfig, api, escapeHtml } from "./account.js";
+import { describe } from "../server/terms.mjs";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const main = $("#admin");
@@ -63,17 +64,29 @@ async function loadOverview() {
       <div class="stat"><span>Founding members</span><strong>${s.database ? s.members.toLocaleString() : "–"}</strong><small>paid their first month</small></div>
       <div class="stat"><span>Waiting for beta access</span><strong>${s.database ? s.no_access.toLocaleString() : "–"}</strong><small>${s.no_access ? `<a href="#members" data-goto="members">give access in Members</a>` : "nobody waiting"}</small></div>
       <div class="stat"><span>Monthly revenue</span><strong>${s.database ? money(s.mrr_cents) : "–"}</strong><small>once free months end</small></div>
-      ${s.not_started ? `<div class="stat"><span>Subscription not started</span><strong>${s.not_started}</strong><small><a href="#members" data-goto="members">start it in Members</a></small></div>` : ""}
+      ${s.payment_problems ? `<div class="stat"><span>Payment problems</span><strong>${s.payment_problems}</strong><small><a href="#members" data-goto="members">see Founding members</a></small></div>` : ""}
       <div class="stat"><span>Open checkouts</span><strong>${s.database ? s.checkouts_open : "–"}</strong><small>started, not paid (24 h)</small></div>
     </div>
     <h3>Setup</h3>
     <ul class="checks">
       ${check(st.database, "Database connected", "No database: set DATABASE_URL on the site service (the same Postgres as the demo)")}
-      ${check(st.stripe, "Stripe connected", "Stripe isn't set up: add STRIPE_SECRET_KEY. Until then there's no pay button: the page says we'll email founding members a payment link")}
-      ${check(st.webhook, "Stripe webhook secret set", "Add STRIPE_WEBHOOK_SECRET, so cancellations and failed payments update here")}
+      ${check(st.epd, `Easy Pay Direct connected${st.mode === "test" ? " (sandbox: no real money moves)" : st.mode === "live" ? " (live)" : ""}`, "Easy Pay Direct isn't set up: add EPD_SECRET_KEY and EPD_PUBLISHABLE_KEY to the site service. Until then there's no card form: the page says we'll email founding members a payment link")}
+      ${st.epd ? check(!st.problem, "EPD keys match", st.problem || "") : ""}
+      ${st.epd ? check(st.publishable, "Card field key set", "Add EPD_PUBLISHABLE_KEY (EPD → Settings → Developer & Integrations → Publishable Keys), so the page can show the card field") : ""}
+      ${st.epd ? check(st.webhook, "EPD webhook secret set", `Add EPD_WEBHOOK_SECRET: in EPD, create a webhook endpoint for ${location.origin}/api/epd/webhook with the order.* and subscription.* events, so refunds and failed monthly payments update here`) : ""}
+      ${st.epd && st.mode === "test" ? `<li class="warn">! EPD is in sandbox mode: test cards only. Switch to live keys to take real payments.</li>` : ""}
+      <li class="muted" data-plan-check>${st.epd ? "Checking EPD for the monthly plan…" : ""}</li>
     </ul>
     <p class="muted">Today's founding-member terms: ${escapeHtml(set.data.terms?.terms || "")}</p>`;
   for (const a of panel.querySelectorAll("[data-goto]")) a.addEventListener("click", (e) => { e.preventDefault(); openTab("members"); });
+  // Monthly billing needs a plan (Subscription Template) in EPD at the price new members will be billed.
+  const planLi = $("[data-plan-check]", panel);
+  if (!st.epd) { planLi.remove(); return; }
+  const { data: epd } = await api("/api/admin/epd");
+  const price = money(epd.planCents);
+  planLi.outerHTML = epd.error ? check(false, "", `Couldn't check EPD for a monthly plan: ${epd.error}`)
+    : epd.plan ? check(true, `Monthly plan at ${price} found in EPD ("${epd.plan.name}")`, "")
+    : check(false, "", `No monthly plan at ${price} in EPD. In EPD's Merchant Portal, open Subscription Templates and create one at ${price} a month, billed every month until canceled, with no setup fee. Monthly billing starts when each member's free months end, and can't start without it.`);
 }
 
 const PRICE_FIELDS = [
@@ -135,25 +148,32 @@ function read(form) {
   };
 }
 
-// Mirrors describe() in server/settings.mjs, for the live preview.
+// The same wording families see (server/terms.mjs), for the live preview.
 function terms(s) {
   if (![s.betaPriceCents, s.lockedPriceCents, s.regularPriceCents, s.lockMonths, s.freeMonths].every(Number.isFinite)) return "…";
-  const [first, locked, regular] = [money(s.betaPriceCents), money(s.lockedPriceCents), money(s.regularPriceCents)];
-  const months = (n) => `${n} ${n === 1 ? "month" : "months"}`;
-  const start = s.freeMonths ? `${first} today covers your first month, and founding members get ${months(s.freeMonths)} free on top.` : `${first} today covers your first month.`;
-  const nextIn = s.freeMonths ? `in ${1 + s.freeMonths} months` : "in a month";
-  const rest = s.lockMonths - 1;
-  const then = s.lockMonths === 0 ? `: ${locked} a month for as long as you stay a member`
-    : rest > 0 ? `: ${locked} a month for ${months(rest)}, then ${regular} a month` : `, at ${regular} a month`;
-  return `${start} Your membership starts today. Your next payment is ${nextIn}${then}. Cancel any time.`;
+  return describe(s).terms;
 }
 
 const STATUS = {
-  awaiting_activation: "paid, subscription not started", activating: "starting…", trialing: "member (paid or free months)",
-  active: "active", past_due: "payment failed", unpaid: "unpaid", canceled: "canceled", refunded: "refunded", paused: "paused",
+  member: "member (paid or free months)", starting: "starting monthly billing…", active: "active (billed monthly)",
+  past_due: "payment failed", canceled: "canceled", refunded: "refunded",
 };
-const LIVE = ["awaiting_activation", "activating", "trialing", "active", "past_due"]; // as in server/billing.mjs
-const statusLabel = (v, r) => (STATUS[v] || v) + (r.cancel_at_period_end ? " (ending)" : "");
+const LIVE = ["member", "starting", "active", "past_due"]; // as in server/billing.mjs
+const statusLabel = (v, r) => (STATUS[v] || v) + (r.cancel_at_period_end ? ` (canceled, ends ${date(r.current_period_end)})` : "");
+const BRANDS = { visa: "Visa", mastercard: "Mastercard", amex: "Amex", american_express: "Amex", discover: "Discover" };
+
+// Next payment: its date, or what went wrong and a Retry button.
+function nextPayment(v, r) {
+  if (!LIVE.includes(r.status) || r.cancel_at_period_end) return "";
+  const due = !r.first_bill_at || new Date(r.first_bill_at) <= new Date();
+  const retry = `<button class="btn btn--ghost btn--sm" data-start="${escapeHtml(r.id)}">Retry payment</button>`;
+  if (r.status === "past_due") {
+    const auto = r.next_attempt_at && !r.epd_subscription_id ? ` We'll try again ${escapeHtml(date(r.next_attempt_at))}.` : r.epd_subscription_id ? " EPD retries daily." : "";
+    return `<span class="warn">Failed: ${escapeHtml(r.last_payment_error || "declined")}.${auto}</span> ${retry}`;
+  }
+  if (r.status === "member" && due && r.last_payment_error) return `<span class="warn">Not started: ${escapeHtml(r.last_payment_error)}</span> ${retry}`;
+  return escapeHtml(date(r.epd_subscription_id ? r.current_period_end : r.first_bill_at));
+}
 
 const TABLES = {
   waitlist: {
@@ -162,10 +182,13 @@ const TABLES = {
   members: {
     cols: [["paid_at", "Paid", date], ["name", "Name"], ["email", "Email"], ["status", "Status", statusLabel], ["locked_cents", "Price", money],
       ["access_at", "Beta access", (v, r) => (v ? escapeHtml(date(v)) : LIVE.includes(r.status) ? `<button class="btn btn--brand btn--sm" data-access="${escapeHtml(r.id)}">Give access</button>` : ""), true],
-      ["first_bill_at", "Next payment", (v, r) => (r.status === "awaiting_activation" ? `<button class="btn btn--ghost btn--sm" data-start="${escapeHtml(r.id)}">Start subscription</button>` : escapeHtml(v && (!r.current_period_end || new Date(v) >= new Date(r.current_period_end)) ? date(v) : date(r.current_period_end))), true],
+      ["first_bill_at", "Next payment", nextPayment, true],
+      ["card_last4", "Card", (v, r) => (v ? `${BRANDS[String(r.card_brand).toLowerCase()] || "Card"} •••• ${v}` : "")],
+      ["phone", "Phone"],
       ["free_months", "Free months"],
       ["lock_ends_at", "Lock ends", (v, r) => (v ? date(v) : r.lock_months === 0 ? "never" : "")],
-      ["user_id", "Account", (v) => (v ? "linked" : "not yet")]],
+      ["user_id", "Account", (v) => (v ? "linked" : "not yet")],
+      ["id", "", (v, r) => (LIVE.includes(r.status) ? `<button class="link-btn link-btn--danger" data-cancel="${escapeHtml(v)}">Cancel</button>` : ""), true]],
   },
 };
 
@@ -181,7 +204,7 @@ async function loadTable(name) {
     <div class="table-wrap"><table><thead><tr>${cols.map((c) => `<th>${c[1]}</th>`).join("")}</tr></thead>
     <tbody>${data.rows.map((r) => `<tr>${cols.map(([k, , f, html]) => `<td>${html ? f(r[k], r) : escapeHtml(f ? f(r[k], r) : r[k] ?? "")}</td>`).join("")}</tr>`).join("") || `<tr><td colspan="${cols.length}" class="muted">Nobody yet.</td></tr>`}</tbody></table></div>
     <p class="muted table-note" data-note role="status"></p>`;
-  // Give beta access (founding members get in first), or start a subscription that didn't start by itself after paying.
+  // Give beta access (founding members get in first), retry a failed payment, or cancel a membership.
   const action = (attr, { confirmText, busy, idle, path, done }) => {
     for (const btn of panel.querySelectorAll(`[${attr}]`)) {
       btn.addEventListener("click", async () => {
@@ -191,9 +214,10 @@ async function loadTable(name) {
         btn.textContent = busy;
         const res = await api(`/api/admin/members/${encodeURIComponent(r.id)}/${path}`, { method: "POST" });
         if (!res.ok) {
-          btn.disabled = false;
-          btn.textContent = idle;
-          $("[data-note]", panel).textContent = res.data.error || "That didn't work. Please try again.";
+          const msg = res.data.error || "That didn't work. Please try again.";
+          if (res.data.member) await loadTable(name); // it changed anyway (e.g. declined again)
+          else { btn.disabled = false; btn.textContent = idle; }
+          $("[data-note]", panel).textContent = msg;
           return;
         }
         await loadTable(name);
@@ -207,9 +231,14 @@ async function loadTable(name) {
     done: (r) => `${r.name || r.email} has beta access. Their welcome page now shows the setup link.`,
   });
   action("data-start", {
-    confirmText: (r) => `Start ${r.name || r.email}'s subscription?\n\nIt normally starts by itself right after they pay. Their next payment will be ${1 + (r.free_months || 0)} months after they paid.`,
-    busy: "Starting…", idle: "Start subscription", path: "start",
-    done: (r) => `${r.name || r.email}'s subscription has started.`,
+    confirmText: (r) => `Charge ${r.name || r.email}'s card now?\n\nThis retries their failed monthly payment (${money(r.lock_months === 0 || (r.lock_ends_at && new Date(r.lock_ends_at) > new Date()) ? r.locked_cents : r.regular_cents)}) with the card on file.`,
+    busy: "Charging…", idle: "Retry payment", path: "start",
+    done: (r) => `${r.name || r.email}'s payment went through.`,
+  });
+  action("data-cancel", {
+    confirmText: (r) => `Cancel ${r.name || r.email}'s membership now?\n\nEPD stops billing them and their membership ends today. This doesn't refund anything: make refunds in EPD's portal (a refunded first payment ends the membership by itself).`,
+    busy: "Canceling…", idle: "Cancel", path: "cancel",
+    done: (r) => `${r.name || r.email}'s membership is canceled. EPD won't bill them again.`,
   });
   $("[data-csv]", panel).addEventListener("click", async () => {
     const res = await api(`/api/admin/${name}?format=csv`, { raw: true });

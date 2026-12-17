@@ -1,6 +1,7 @@
 // Settings an admin edits at /admin: prices, how long the beta price is locked, and the page's counters.
 // Stored as one JSON row (key 'site') in the shared settings table; anything not saved yet uses DEFAULTS.
 import { pool, query } from "./db.mjs";
+export { money, describe } from "./terms.mjs"; // the price in plain words (shared with the admin preview)
 
 export const DEFAULTS = Object.freeze({
   regularPriceCents: 99900, // the monthly price after the beta / after the lock ends
@@ -96,60 +97,6 @@ export async function saveSettings(values, by) {
   );
   cache = { at: 0, value: null };
   return getSettings();
-}
-
-/** "$499" or "$499.50". */
-export function money(c) {
-  const d = c / 100;
-  return "$" + (Number.isInteger(d) ? d.toLocaleString("en-US") : d.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
-}
-
-/**
- * The plain-language terms shown on the page, at checkout and on the welcome page. The membership starts the day they
- * pay: the first month, then freeMonths free, so the next payment is 1 + freeMonths months later. The locked price
- * covers lockMonths paid months (the first included); the free months come on top.
- */
-export function describe(s) {
-  const first = money(s.betaPriceCents);
-  const locked = money(s.lockedPriceCents);
-  const regular = money(s.regularPriceCents);
-  const freeMonths = s.freeMonths || 0;
-  const free = freeMonths ? `${freeMonths} ${plural(freeMonths, "month")} free` : "";
-  const nextIn = freeMonths ? `in ${1 + freeMonths} months` : "in a month";
-  let lock, then;
-  if (s.lockMonths === 0) {
-    lock = "locked in for as long as you stay a member";
-    then = `: ${locked} a month for as long as you stay a member`;
-  } else {
-    lock = `locked in for ${s.lockMonths} ${plural(s.lockMonths, "month")}`;
-    const rest = s.lockMonths - 1;
-    then = rest > 0 ? `: ${locked} a month for ${rest} ${plural(rest, "month")}, then ${regular} a month` : `, at ${regular} a month`;
-  }
-  const start = freeMonths
-    ? `${first} today covers your first month, and founding members get ${free} on top.`
-    : `${first} today covers your first month.`;
-  return {
-    first, locked, regular, lock, free, freeMonths, nextIn,
-    save: savings(s),
-    terms: `${start} Your membership starts today. Your next payment is ${nextIn}${then}. Cancel any time.`,
-  };
-}
-
-const plural = (n, word) => (n === 1 ? word : word + "s");
-
-/** What a founding member saves against the regular price ("You save $8,997 over your first 15 months."), or "". */
-function savings(s) {
-  const free = s.freeMonths || 0;
-  const perMonth = s.regularPriceCents - s.lockedPriceCents;
-  if (s.lockMonths === 0) {
-    // Every month at the locked price saves perMonth. Only say so if the first month saves at least as much.
-    if (perMonth > 0 && s.betaPriceCents <= s.lockedPriceCents) return `You save ${money(perMonth)} every month${free ? `, plus ${free} ${plural(free, "month")} free` : ""}.`;
-    return "";
-  }
-  const total = (s.regularPriceCents - s.betaPriceCents) + s.regularPriceCents * free + perMonth * (s.lockMonths - 1);
-  const months = s.lockMonths + free;
-  if (total <= 0) return "";
-  return months === 1 ? `You save ${money(total)} on your first month.` : `You save ${money(total)} over your first ${months} months.`;
 }
 
 function cents(v) {

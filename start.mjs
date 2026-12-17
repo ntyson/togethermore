@@ -1,8 +1,9 @@
 // Marketing site server (Express). Serves public/ with the settings in public/serve.json, plus:
 //   /api/site                public settings for the page: prices, lock, live signup and founding member counts
 //   /api/waitlist(/count)    free waitlist signups (server/waitlist.mjs)
-//   /api/beta/*              paid beta: Stripe checkout, welcome page, account linking, billing portal (server/billing.mjs)
-//   /api/stripe/webhook      Stripe events
+//   /api/beta/*              founding members: card checkout through Easy Pay Direct (EPD), welcome page, account linking,
+//                            updating the card and cancelling (server/billing.mjs; the EPD API client is server/epd.mjs)
+//   /api/epd/webhook         EPD events (payments, refunds, subscriptions)
 //   /api/auth/config         what the browser needs to load Clerk (same Clerk app as the demo)
 //   /api/admin/*             the site's admin, for ADMIN_EMAILS (server/admin.mjs), incl. giving founding members beta access
 // It exits cleanly on SIGTERM so Railway doesn't mark the old deployment "crashed" on redeploy.
@@ -24,8 +25,8 @@ app.set("trust proxy", true); // Railway's proxy: req.protocol is https
 
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
-// Stripe needs the exact bytes it signed, so this comes before the JSON parser.
-app.post("/api/stripe/webhook", express.raw({ type: "*/*", limit: "1mb" }), wrap(billing.webhook));
+// EPD signs the exact bytes it sends, so this comes before the JSON parser.
+app.post("/api/epd/webhook", express.raw({ type: "*/*", limit: "1mb" }), wrap(billing.webhook));
 // The waitlist reads its own body (with its own size limit and error messages).
 app.all("/api/waitlist", wrap(handleWaitlist));
 app.all("/api/waitlist/count", wrap(handleWaitlistCount));
@@ -47,7 +48,7 @@ app.get("/api/site", wrap(async (_req, res) => {
     lockMonths: s.lockMonths,
     terms: describe(s),
     // foundingOpen: the page leads with the founding-member offer (pay the first month, lock in the price).
-    // betaOpen: that payment can be taken now (Stripe is connected). Until then the offer says we'll email a payment link.
+    // betaOpen: that payment can be taken now (EPD is set up). Until then the offer says we'll email a payment link.
     foundingOpen: s.betaOpen && !spotsFull,
     betaOpen: s.betaOpen && billing.checkoutReady() && !spotsFull,
     spotsFull,
@@ -56,6 +57,7 @@ app.get("/api/site", wrap(async (_req, res) => {
     showCountFrom: s.showCountFrom,
     count: count === null ? null : count + s.countBaseline, // waitlist signups
     appUrl: s.appUrl,
+    payments: billing.paymentConfig(), // EPD's card field: the script and the publishable key (it can only tokenize a card)
   });
 }));
 
@@ -63,7 +65,8 @@ app.post("/api/beta/checkout", withUser, wrap(billing.createCheckout));
 app.get("/api/beta/session", wrap(billing.checkoutResult));
 app.post("/api/beta/link", requireUser, wrap(billing.linkAccount));
 app.get("/api/beta/me", requireUser, wrap(billing.myMembership));
-app.post("/api/beta/portal", requireUser, wrap(billing.billingPortal));
+app.post("/api/beta/card", requireUser, wrap(billing.updateCard));
+app.post("/api/beta/cancel", requireUser, wrap(billing.cancelMine));
 
 app.use("/api/admin", requireAdmin);
 app.get("/api/admin/me", wrap(admin.me));
@@ -74,6 +77,8 @@ app.get("/api/admin/waitlist", wrap(admin.waitlist));
 app.get("/api/admin/members", wrap(admin.members));
 app.post("/api/admin/members/:id/start", wrap(admin.start));
 app.post("/api/admin/members/:id/access", wrap(admin.giveAccess));
+app.post("/api/admin/members/:id/cancel", wrap(admin.cancel));
+app.get("/api/admin/epd", wrap(admin.epdCheck));
 
 app.use("/api", (_req, res) => res.status(404).json({ error: "Not found." }));
 app.use("/api", (err, _req, res, _next) => {
@@ -89,9 +94,15 @@ app.use((req, res) => handler(req, res, config));
 
 const server = app.listen(port, "0.0.0.0", () => console.log(`TogetherMore site on http://0.0.0.0:${port} (sign-in: ${AUTH_MODE}${CLERK_KEY ? `, Clerk ${CLERK_KEY.live ? "production" : "development"} instance at ${CLERK_KEY.host}` : AUTH_MODE === "clerk" ? ", CLERK_PUBLISHABLE_KEY is not a valid key" : ""})`));
 startWaitlist();
+billing.startSweeps();
 const b = billing.billingStatus();
-if (!b.stripe) console.log("billing: STRIPE_SECRET_KEY is not set, so the paid beta is closed (waitlist only)");
-else if (!b.webhook) console.warn("billing: STRIPE_WEBHOOK_SECRET is not set; memberships update only when the welcome page loads");
+if (!b.epd) console.log("billing: EPD_SECRET_KEY is not set, so founding-member payments are closed (waitlist only)");
+else {
+  console.log(`billing: Easy Pay Direct, ${b.mode || "unknown"} mode`);
+  if (b.problem) console.warn(`billing: ${b.problem}`);
+  if (!b.publishable) console.warn("billing: EPD_PUBLISHABLE_KEY is not set, so the page can't show the card field");
+  if (!b.webhook) console.warn("billing: EPD_WEBHOOK_SECRET is not set; refunds and failed monthly payments won't update here");
+}
 
 for (const signal of ["SIGTERM", "SIGINT"]) {
   process.once(signal, () => {

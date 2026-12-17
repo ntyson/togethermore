@@ -29,7 +29,8 @@ CREATE TABLE IF NOT EXISTS waitlist (
 -- 'waitlist' until they pay the first beta month, then 'beta'.
 ALTER TABLE waitlist ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'waitlist';
 
--- One row per beta checkout. The price columns keep the terms the member agreed to when they paid.
+-- One row per founding-member checkout. The price columns keep the terms the member agreed to when they paid.
+-- Payments go through Easy Pay Direct (EPD); see server/billing.mjs for the statuses.
 CREATE TABLE IF NOT EXISTS beta_members (
   id                      BIGSERIAL PRIMARY KEY,
   created_at              TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -39,11 +40,8 @@ CREATE TABLE IF NOT EXISTS beta_members (
   name                    TEXT,
   user_id                 TEXT,            -- Clerk user id (the same Clerk app as the demo)
   waitlist_id             BIGINT,
-  checkout_session_id     TEXT NOT NULL UNIQUE,
-  stripe_customer_id      TEXT,
-  stripe_subscription_id  TEXT UNIQUE,
-  status                  TEXT NOT NULL DEFAULT 'pending',  -- pending, awaiting_activation, then Stripe's subscription status
-  cancel_at_period_end    BOOLEAN NOT NULL DEFAULT false,
+  status                  TEXT NOT NULL DEFAULT 'pending',  -- pending, member, starting, active, past_due, canceled, refunded
+  cancel_at_period_end    BOOLEAN NOT NULL DEFAULT false,   -- canceled; a member until current_period_end
   current_period_end      TIMESTAMPTZ,
   canceled_at             TIMESTAMPTZ,
   paid_at                 TIMESTAMPTZ,
@@ -53,14 +51,41 @@ CREATE TABLE IF NOT EXISTS beta_members (
   lock_months             INTEGER NOT NULL,  -- 0 = locked for as long as they stay a member
   lock_ends_at            TIMESTAMPTZ
 );
--- The first month is a one-time payment; the subscription starts when an admin activates the member.
-ALTER TABLE beta_members ADD COLUMN IF NOT EXISTS activated_at TIMESTAMPTZ;  -- when their subscription started
--- Founding members: free months after the paid first month, the first payment after them, and when beta access was given.
+ALTER TABLE beta_members ADD COLUMN IF NOT EXISTS activated_at TIMESTAMPTZ;  -- when monthly billing started
+-- Founding members: free months after the paid first month, the first monthly payment after them, and when beta access was given.
 ALTER TABLE beta_members ADD COLUMN IF NOT EXISTS free_months INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE beta_members ADD COLUMN IF NOT EXISTS first_bill_at TIMESTAMPTZ;
 ALTER TABLE beta_members ADD COLUMN IF NOT EXISTS access_at TIMESTAMPTZ;
-ALTER TABLE beta_members ADD COLUMN IF NOT EXISTS stripe_payment_intent_id TEXT;
-ALTER TABLE beta_members ADD COLUMN IF NOT EXISTS stripe_payment_method_id TEXT;
+-- Easy Pay Direct: the customer, saved card, first-month order and monthly subscription, and failed-payment retries.
+ALTER TABLE beta_members ADD COLUMN IF NOT EXISTS checkout_id TEXT;  -- our id for one checkout (the welcome page's ?checkout=)
+ALTER TABLE beta_members ADD COLUMN IF NOT EXISTS phone TEXT;
+ALTER TABLE beta_members ADD COLUMN IF NOT EXISTS epd_customer_id TEXT;
+ALTER TABLE beta_members ADD COLUMN IF NOT EXISTS epd_payment_method_id TEXT;
+ALTER TABLE beta_members ADD COLUMN IF NOT EXISTS card_brand TEXT;
+ALTER TABLE beta_members ADD COLUMN IF NOT EXISTS card_last4 TEXT;
+ALTER TABLE beta_members ADD COLUMN IF NOT EXISTS epd_order_id TEXT;           -- the first month
+ALTER TABLE beta_members ADD COLUMN IF NOT EXISTS epd_subscription_id TEXT;    -- monthly billing, from first_bill_at
+ALTER TABLE beta_members ADD COLUMN IF NOT EXISTS bill_attempts INTEGER NOT NULL DEFAULT 0;  -- declined first monthly payments in a row
+ALTER TABLE beta_members ADD COLUMN IF NOT EXISTS bill_serial INTEGER NOT NULL DEFAULT 0;    -- part of the idempotency key
+ALTER TABLE beta_members ADD COLUMN IF NOT EXISTS next_attempt_at TIMESTAMPTZ;
+ALTER TABLE beta_members ADD COLUMN IF NOT EXISTS last_payment_error TEXT;
+ALTER TABLE beta_members ADD COLUMN IF NOT EXISTS failed_order_id TEXT;        -- a failed monthly payment, to retry
+CREATE UNIQUE INDEX IF NOT EXISTS beta_members_checkout ON beta_members (checkout_id);
+CREATE UNIQUE INDEX IF NOT EXISTS beta_members_epd_subscription ON beta_members (epd_subscription_id);
+CREATE INDEX IF NOT EXISTS beta_members_epd_order ON beta_members (epd_order_id);
+-- Payments moved from Stripe to EPD (Dec 2026) before anyone paid through Stripe: drop its columns when they're empty.
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM information_schema.columns
+             WHERE table_schema = current_schema() AND table_name = 'beta_members' AND column_name = 'stripe_customer_id') THEN
+    IF NOT EXISTS (SELECT 1 FROM beta_members WHERE stripe_customer_id IS NOT NULL OR stripe_subscription_id IS NOT NULL) THEN
+      ALTER TABLE beta_members DROP COLUMN IF EXISTS checkout_session_id, DROP COLUMN IF EXISTS stripe_customer_id,
+        DROP COLUMN IF EXISTS stripe_subscription_id, DROP COLUMN IF EXISTS stripe_payment_intent_id, DROP COLUMN IF EXISTS stripe_payment_method_id;
+    ELSE
+      ALTER TABLE beta_members ALTER COLUMN checkout_session_id DROP NOT NULL;
+    END IF;
+  END IF;
+END $$;
 CREATE INDEX IF NOT EXISTS beta_members_user ON beta_members (user_id);
 CREATE INDEX IF NOT EXISTS beta_members_email ON beta_members (email_key);
 

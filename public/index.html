@@ -26,7 +26,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Urbanist:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="preload" as="image" href="images/hero-bg.webp" type="image/webp">
-  <link rel="stylesheet" href="css/styles.css?v=12">
+  <link rel="stylesheet" href="css/styles.css?v=15">
 
   <script type="application/ld+json">
   {
@@ -50,7 +50,7 @@
           { "@type": "Question", "name": "Will they know it's AI?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. If they ask, it tells them honestly and kindly that it's an AI version, made by you so the two of you can chat any time." } },
           { "@type": "Question", "name": "What do they need?", "acceptedAnswer": { "@type": "Answer", "text": "A tablet, phone or computer with a camera and an internet connection. Once a chat starts, they just talk." } },
           { "@type": "Question", "name": "When can we start?", "acceptedAnswer": { "@type": "Answer", "text": "The beta opens soon, and founding members get in first. We'll email you as soon as you're in." } },
-          { "@type": "Question", "name": "What does it cost?", "acceptedAnswer": { "@type": "Answer", "text": "Founding members pay their first month when they join, get free months on top and keep our best price. Not ready yet? Join the waitlist and decide later." } },
+          { "@type": "Question", "name": "What does it cost?", "acceptedAnswer": { "@type": "Answer", "text": "Founding members pay our founding price for their first 12 months, with free months on top. They pay their first month when they join. Not ready yet? Join the waitlist and decide later." } },
           { "@type": "Question", "name": "Is my information safe?", "acceptedAnswer": { "@type": "Answer", "text": "We never sell your information or share it for advertising. Ask us to delete it any time at hello@togethermore.ai." } }
         ]
       }
@@ -100,6 +100,7 @@
           <p class="price-line only-founding">
             <s class="price-line__was"><span class="sr-only">Regular price </span><span data-price="regular">$999</span>/mo</s>
             <strong class="price-line__now"><span class="sr-only">Founding member price </span><span data-price="locked">$499</span>/mo</strong>
+            <span class="price-line__term" data-price="lock">for your first 12 months</span>
             <span class="price-line__free" data-free-show>+ <span data-price="free">3 months free</span></span>
           </p>
           <p class="cta-alt only-founding">
@@ -112,7 +113,7 @@
           </ul>
           <ul class="assurances only-founding">
             <li>First in line for the beta</li>
-            <li><span>Price <span data-price="lock">locked in for 12 months</span></span></li>
+            <li>Personal help with setup</li>
             <li>Cancel any time</li>
           </ul>
         </div>
@@ -292,8 +293,8 @@
               <s class="price-tag__was"><span class="sr-only">Regular price </span><span data-price="regular">$999</span>/mo</s>
               <span class="price-tag__amount"><span class="sr-only">Founding member price </span><span data-price="locked">$499</span><small>/mo</small></span>
             </span>
+            <span class="price-tag__lock" data-price="lock-cap">For your first 12 months</span>
             <span class="price-tag__free" data-free-show>+ <span data-price="free">3 months free</span></span>
-            <span class="price-tag__lock" data-price="lock-cap">Locked in for 12 months</span>
             <span class="price-tag__save" data-price="save">You save $8,997 over your first 15 months.</span>
           </div>
 
@@ -309,7 +310,8 @@
             <li class="only-founding">First in line for the beta</li>
             <li class="only-founding" data-free-show><span data-price="free-cap">3 months free</span></li>
             <li class="only-waitlist">First access when we open</li>
-            <li>Our best price, locked in</li>
+            <li class="only-founding">Cancel any time</li>
+            <li class="only-waitlist">Our best price, locked in</li>
             <li>Personal help with setup</li>
           </ul>
           <a class="btn btn--brand btn--lg" href="#waitlist" data-waitlist-open data-cta="founding" data-intent="founding">
@@ -321,7 +323,7 @@
             Not ready? <a class="link-btn" href="#waitlist" data-waitlist-open data-cta="founding-waitlist" data-intent="waitlist">Join the waitlist</a> instead.
           </p>
           <p class="founding__terms only-founding">
-            <span data-price="terms">$499 today covers your first month, and founding members get 3 months free on top. Your membership starts today. Your next payment is in 4 months: $499 a month for 11 months, then $999 a month. Cancel any time.</span>
+            <span data-price="terms">Founding member price: $499 a month for your first 12 months, plus 3 months free. Then it's $999 a month. You pay your first month ($499) today, and your membership starts today. Your 3 free months come next, so your next payment is in 4 months. Cancel any time.</span>
           </p>
         </div>
       </div>
@@ -360,7 +362,7 @@
           </details>
           <details>
             <summary>What does it cost?</summary>
-            <p data-faq-cost>Founding members pay their first month today and get 3 months free on top, with our best price locked in. Not ready yet? Join the waitlist and decide later.</p>
+            <p data-faq-cost>Founding member price: $499 a month for your first 12 months, plus 3 months free. Then it's $999 a month. You pay your first month today. Not ready yet? Join the waitlist and decide later.</p>
           </details>
           <details>
             <summary>Is my information safe?</summary>
@@ -382,6 +384,7 @@
         <p class="price-line price-line--center only-founding">
           <s class="price-line__was"><span class="sr-only">Regular price </span><span data-price="regular">$999</span>/mo</s>
           <strong class="price-line__now"><span class="sr-only">Founding member price </span><span data-price="locked">$499</span>/mo</strong>
+          <span class="price-line__term" data-price="lock">for your first 12 months</span>
           <span class="price-line__free" data-free-show>+ <span data-price="free">3 months free</span></span>
         </p>
         <p class="cta-alt only-founding">
@@ -521,17 +524,38 @@
             <s class="offer__was"><span class="sr-only">Regular price </span><span data-price="regular">$999</span>/mo</s>
             <div class="offer__price"><span class="sr-only">Founding member price </span><span data-price="locked">$499</span><small>/mo</small></div>
           </div>
+          <p class="offer__lock" data-price="lock-cap">For your first 12 months</p>
           <p class="offer__free" data-free-show>+ <span data-price="free">3 months free</span></p>
-          <p class="offer__lock" data-price="lock-cap">Locked in for 12 months</p>
           <p class="offer__save" data-price="save">You save $8,997 over your first 15 months.</p>
           <p class="offer__terms"><span data-price="terms"></span></p>
-          <button class="btn btn--brand btn--lg" type="button" data-offer-pay><span>Pay <span data-price="first">$499</span> and get in first</span> <span class="btn__arrow" aria-hidden="true">→</span></button>
+          <form class="pay" data-pay-form novalidate hidden>
+            <label class="field">
+              <span>Name on card</span>
+              <input type="text" name="cardName" autocomplete="cc-name" required>
+              <small class="field__error" data-pay-error="name"></small>
+            </label>
+            <label class="field">
+              <span>Mobile phone</span>
+              <input type="tel" name="phone" autocomplete="tel" inputmode="tel" placeholder="(555) 123-4567" required>
+              <small class="field__hint">For your account, and so we can help you get set up.</small>
+              <small class="field__error" data-pay-error="phone"></small>
+            </label>
+            <div class="field">
+              <span id="pay-card-label">Card</span>
+              <div class="pay__card" data-card-field role="group" aria-labelledby="pay-card-label"><span class="pay__loading">Loading the secure card field…</span></div>
+              <small class="field__error" data-pay-error="card"></small>
+            </div>
+            <button class="btn btn--brand btn--lg" type="submit" data-offer-pay>
+              <span class="btn__label">Pay <span data-price="first">$499</span> and get in first</span>
+              <span class="spinner" aria-hidden="true"></span>
+            </button>
+            <p class="pay__secure">Secure payment by Easy Pay Direct. Your card number goes straight to them, never to us.</p>
+          </form>
           <p class="offer__soon" data-offer-soon hidden>
             Your place is saved. We'll email you a secure link to pay your first month and become a founding member.
           </p>
           <p class="offer__error" data-offer-error role="alert"></p>
           <p class="offer__skip"><button class="link-btn link-btn--muted" type="button" data-offer-skip>Not now, keep me on the waitlist</button></p>
-          <p class="offer__terms" data-offer-stripe>Secure checkout with Stripe.</p>
         </div>
         <div class="success__share" data-success-share>
           <p><strong>Know another family who'd love this?</strong> Share TogetherMore with a brother, sister or friend.</p>
@@ -550,7 +574,8 @@
   <div class="toast" data-toast role="status" aria-live="polite"></div>
 
   <script src="js/config.js?v=6"></script>
-  <script src="js/main.js?v=6" defer></script>
-  <script src="js/waitlist.js?v=6" defer></script>
+  <script src="js/main.js?v=7" defer></script>
+  <script src="js/card.js?v=2" defer></script>
+  <script src="js/waitlist.js?v=8" defer></script>
 </body>
 </html>

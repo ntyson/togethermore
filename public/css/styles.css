@@ -451,12 +451,12 @@ body.modal-open { overflow: hidden; }
 .form__fine { font-size: 13px; color: var(--text-muted); text-align: center; }
 .form__fine a { color: inherit; }
 
-.form button[type="submit"] .spinner {
+.form button[type="submit"] .spinner, .pay button[type="submit"] .spinner {
   display: none; width: 18px; height: 18px; border-radius: 50%;
   border: 2px solid rgba(255, 255, 255, 0.4); border-top-color: var(--white); animation: spin 0.8s linear infinite;
 }
-.form button[type="submit"]:disabled { opacity: 0.8; cursor: progress; transform: none; }
-.form button[type="submit"].is-loading .spinner { display: inline-block; }
+.form button[type="submit"]:disabled, .pay button[type="submit"]:disabled { opacity: 0.8; cursor: progress; transform: none; }
+.form button[type="submit"].is-loading .spinner, .pay button[type="submit"].is-loading .spinner { display: inline-block; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 .notice { background: var(--cream); border-radius: 14px; padding: 14px 16px; margin-bottom: 18px; display: grid; gap: 6px; font-size: 15px; }
@@ -581,7 +581,7 @@ body.modal-open { overflow: hidden; }
 .price-tag { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 26px 0 6px; }
 .price-tag__amount { font-family: "Instrument Serif", Georgia, serif; font-size: clamp(56px, 7vw, 80px); line-height: 1; background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; padding: 0.04em 0.06em 0.16em; }
 .price-tag__amount small { font-size: 0.38em; }
-.price-tag__lock { font-weight: 600; font-size: 18px; }
+.price-tag__lock { font-weight: 700; font-size: 20px; color: var(--white); }
 .founding__terms { margin-top: 12px; color: var(--muted-2); font-size: 14px; max-width: 520px; }
 .offer { text-align: center; padding: 22px; border-radius: 20px; margin: 18px 0 8px; background: linear-gradient(180deg, rgba(149, 64, 151, 0.08), rgba(34, 83, 162, 0.08)); border: 1px solid rgba(96, 35, 120, 0.18); }
 .offer h3 { font-size: 22px; margin-bottom: 4px; }
@@ -605,11 +605,12 @@ html:not(.is-founding) .only-founding, html.is-founding .only-waitlist { display
   position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
   clip: rect(0 0 0 0); white-space: nowrap; border: 0;
 }
-/* "$999/mo  $499/mo  locked in for 12 months" under a button */
+/* "$999/mo  $499/mo for your first 12 months  + 3 months free" under a button */
 .price-line { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: center; gap: 4px 12px; margin: 16px 0 0; font-size: 17px; color: var(--muted); }
 .price-line s, .price-tag__was, .sticky-cta s { text-decoration-thickness: 2px; text-decoration-color: rgba(255, 120, 130, 0.9); }
 .price-line__was { color: var(--muted-2); font-size: 18px; }
 .price-line__now { color: var(--white); font-size: 22px; font-weight: 700; }
+.price-line__term { color: var(--white); font-size: 18px; font-weight: 600; margin-left: -6px; }
 .final .price-line { margin-top: -18px; }
 .cta-alt { margin: 10px 0 0; font-size: 15px; color: var(--muted-2); }
 .cta-alt .link-btn { color: var(--muted); font-weight: 600; }
@@ -633,3 +634,27 @@ html:not(.is-founding) .only-founding, html.is-founding .only-waitlist { display
 .offer__free { font-weight: 700; color: #1e8a52; font-size: 17px; margin: -2px 0 2px; }
 .welcome__access { font-weight: 600; font-size: 16px; max-width: 520px; margin: 10px auto 0; color: #9fe3bd; }
 .welcome__access:empty { display: none; }
+/* Card payment (Easy Pay Direct's secure card field) in the founding-member offer, and on the welcome page */
+.pay { display: grid; gap: 14px; text-align: left; margin-top: 6px; }
+.pay[hidden] { display: none; }
+.pay__card {
+  min-height: 52px; padding: 14px 15px; border-radius: 12px; border: 1px solid rgba(28, 23, 36, 0.16); background: var(--white);
+  color: var(--text); transition: border-color 0.2s, box-shadow 0.2s;
+}
+.pay__card:focus-within { border-color: var(--blue-1); box-shadow: 0 0 0 4px rgba(34, 83, 162, 0.14); }
+.pay__card.is-invalid { border-color: #d64545; box-shadow: 0 0 0 4px rgba(214, 69, 69, 0.12); }
+.pay__card iframe { display: block; width: 100%; border: 0; }
+.pay__loading { color: var(--text-muted); font-size: 15px; }
+.field__hint { color: var(--text-muted); font-size: 13px; }
+.pay__secure { font-size: 13px; color: var(--text-muted); text-align: center; margin: 0; }
+.welcome__manage { text-align: left; }
+.welcome__manage h2 { text-align: center; }
+.welcome__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-top: 14px; }
+.welcome__problem { color: #ffb4ae; font-weight: 600; margin: 0 0 10px; }
+.welcome__problem:empty { display: none; }
+.welcome__card { margin-top: 18px; }
+.welcome__card .field > span { color: var(--white); }
+.welcome__card .pay__secure { color: var(--muted-2); }
+.page--admin td .warn { color: #ffcf86; }
+.link-btn--danger { color: #ff9b93; font-size: 14px; }
+.page--admin .link-btn--danger:hover { color: #ffb4ae; }
