@@ -95,29 +95,48 @@
     .then(function (r) { return r.json().catch(function () { return null; }).then(function (d) { return r.ok ? d : null; }); })
     .catch(function () { return null; });
 
+  // Founding mode (html.is-founding, the page's default): every button leads with the founding-member offer (the
+  // regular price struck through, the founding price, "or join the waitlist"). It's turned off when /admin closes the
+  // beta or every founding spot is taken; then the page offers the waitlist only. ?preview=founding keeps it on.
+  var previewFounding = /[?&]preview=founding\b/.test(location.search);
+  window.tmFounding = function () { return document.documentElement.classList.contains("is-founding"); };
+
   window.tmSite.then(function (site) {
-    if (!site) return;
-    // Social proof: the real number of signups, hidden until it reaches the admin's threshold. Never made up.
-    if (typeof site.count === "number" && site.count >= (site.showCountFrom || 0)) {
-      if (proof) {
+    var founding = previewFounding || !site || Boolean(site.foundingOpen);
+    var spots = (site && site.foundingSpots) || cfg.foundingSpots || 1000;
+    document.querySelectorAll("[data-spots]").forEach(function (el) { el.textContent = spots.toLocaleString(); });
+    if (site) {
+      var threshold = site.showCountFrom || 0;
+      // Social proof: the real number of waitlist signups, hidden until it reaches the admin's threshold. Never made up.
+      if (proof && typeof site.count === "number" && site.count >= threshold) {
         proof.querySelector("[data-proof-count]").textContent = site.count.toLocaleString();
         proof.hidden = false;
       }
-      if (cfg.spotsClaimed === "auto") showCounter(site.count, site.foundingSpots);
+      // The founding counter counts paid founding members while the offer is open or once every spot is taken,
+      // and waitlist signups otherwise (then the founding 1,000 are simply the first 1,000 families on the list).
+      if (cfg.spotsClaimed === "auto") {
+        var members = (founding || site.spotsFull) && typeof site.foundingMembers === "number";
+        var claimed = members ? site.foundingMembers : site.count;
+        var kind = counter && counter.querySelector("[data-counter-kind]");
+        if (kind) kind.textContent = members ? "founding " : "";
+        if (typeof claimed === "number" && claimed >= threshold) showCounter(claimed, spots);
+      }
     }
-    if (!site.betaOpen || !site.terms) return;
-    // Beta pricing
+    var faq = document.querySelector("[data-faq-cost]");
+    if (!founding) {
+      document.documentElement.classList.remove("is-founding");
+      if (faq) faq.textContent = "Join the waitlist and we'll email you as soon as your spot opens, with our best price for founding families.";
+      return;
+    }
+    if (!site || !site.terms) return; // no server: the page's own default prices stay
     var t = site.terms;
     var values = { locked: t.locked, regular: t.regular, first: t.first, lock: t.lock, "lock-cap": t.lock.charAt(0).toUpperCase() + t.lock.slice(1), terms: t.terms };
     document.querySelectorAll("[data-price]").forEach(function (el) {
-      var v = values[el.getAttribute("data-price")];
-      if (v) el.textContent = v;
+      var key = el.getAttribute("data-price");
+      if (key === "save") el.textContent = t.save || ""; // empty when there's no saving to show
+      else if (values[key]) el.textContent = values[key];
     });
-    document.querySelectorAll("[data-pricing]").forEach(function (el) { el.hidden = false; });
-    var fine = document.querySelector("[data-founding-fine]");
-    if (fine) fine.hidden = true;
-    var faq = document.querySelector("[data-faq-cost]");
-    if (faq) faq.textContent = "Joining the waitlist is free, with no credit card. To join the beta now, you pay your first month and your price is " + t.lock + ": " + t.terms + " After the beta, the regular price is " + t.regular + " a month.";
+    if (faq) faq.textContent = "Founding members pay their first month when they join, and their price is " + t.lock + ": " + t.terms + " The regular price is " + t.regular + " a month. Not ready yet? Join the waitlist and decide later.";
   });
 
   if (/[?&]checkout=cancelled/.test(location.search)) {

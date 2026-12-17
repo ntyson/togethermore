@@ -6,8 +6,10 @@
  *   { name, email, careName, careAge, help (a-little|some|a-lot), website (honeypot), openedAt, source, attribution }
  * `source` is the button that opened the form; `attribution` holds the visit's utm_* tags, referrer and landing page.
  * Expects { success: true, id, member } on success, or { success: false, error?, fields?: { [name]: message } }.
- * Then, if the paid beta is open (/api/site), it offers paying the first month to lock in the beta price
- * (POST /api/beta/checkout → Stripe). Saying no keeps them on the free waitlist.
+ * Then, if the paid beta is open (/api/site; main.js puts the page in founding mode), it offers becoming a founding
+ * member: paying the first month to lock in the price (POST /api/beta/checkout → Stripe). Saying no keeps them on
+ * the free waitlist. A button with data-intent="founding" opens the form as step 1 of 3, leading to that payment;
+ * data-intent="waitlist" (the "join the waitlist free" links) keeps the plain waitlist wording, with the offer after.
  */
 (function () {
   "use strict";
@@ -18,7 +20,7 @@
   var form = modalEl.querySelector("[data-waitlist-form]");
   var body = modalEl.querySelector("[data-waitlist-body]");
   var success = modalEl.querySelector("[data-waitlist-success]");
-  var successEmail = modalEl.querySelector("[data-waitlist-success-email]");
+  var successEmails = modalEl.querySelectorAll("[data-waitlist-success-email]");
   var successTitle = modalEl.querySelector("[data-success-title]");
   var submitBtn = form.querySelector('[type="submit"]');
   var submitError = form.querySelector("[data-waitlist-submit-error]");
@@ -28,12 +30,16 @@
   var steps = form.querySelectorAll("[data-step]");
   var stepNum = modalEl.querySelector("[data-step-num]");
   var stepper = modalEl.querySelector("[data-stepper]");
+  var stepTotal = modalEl.querySelector("[data-step-total]");
   var progress = modalEl.querySelector("[data-progress]");
   var careNameOut = modalEl.querySelector("[data-care-name]");
   var offer = modalEl.querySelector("[data-offer]");
   var offerPay = modalEl.querySelector("[data-offer-pay]");
   var offerError = modalEl.querySelector("[data-offer-error]");
   var shareBox = modalEl.querySelector("[data-success-share]");
+  var offerSoon = modalEl.querySelector("[data-offer-soon]");
+  var offerStripe = modalEl.querySelector("[data-offer-stripe]");
+  var offerSkipP = modalEl.querySelector(".offer__skip");
   var lastSignup = null;
   var step2Title = modalEl.querySelector("[data-step2-title]");
   var endpoint = cfg.waitlistEndpoint || form.dataset.waitlistEndpoint;
@@ -45,6 +51,7 @@
   var openedAt = 0;
   var inFlight = false;
   var source = "direct";
+  var intent = "waitlist"; // "founding" when opened from a founding-member button while the offer is open
   var currentStep = 1;
   var track = window.tmTrack || function () {};
   var ctaSource = window.tmCtaSource || function () { return "direct"; };
@@ -56,7 +63,12 @@
       showPriorNotice();
       openedAt = Date.now();
       source = ctaSource(trigger);
-      track("waitlist_open", { source: source });
+      var founding = window.tmFounding ? window.tmFounding() : false;
+      intent = founding && (!trigger || !trigger.getAttribute || trigger.getAttribute("data-intent") !== "waitlist") ? "founding" : "waitlist";
+      modalEl.classList.toggle("is-founding-intent", intent === "founding");
+      if (stepTotal) stepTotal.textContent = intent === "founding" ? "3" : "2";
+      showStep(1, { focus: false });
+      track("waitlist_open", { source: source, intent: intent });
     },
   });
 
@@ -109,7 +121,8 @@
     steps.forEach(function (s) { s.hidden = String(s.dataset.step) !== String(n); });
     if (stepNum) stepNum.textContent = n;
     if (stepper) stepper.hidden = false;
-    if (progress) progress.style.width = n === 1 ? "50%" : "100%";
+    var total = intent === "founding" ? 3 : 2;
+    if (progress) progress.style.width = Math.round((n / total) * 100) + "%";
     if (n === 2 && notice) notice.hidden = true;
     if (opts.focus === false) return;
     requestAnimationFrame(function () {
@@ -285,13 +298,15 @@
         ok = true;
         lastSignup = { id: r.json.id || "", email: data.email, name: data.name };
         savePrior(data.email);
-        if (successEmail) successEmail.textContent = data.email;
+        successEmails.forEach(function (el) { el.textContent = data.email; });
         var you = firstName(data.name);
-        if (successTitle) successTitle.textContent = you ? "You're on the list, " + you + "." : "You're on the list.";
+        if (r.json.member) modalEl.classList.remove("is-founding-intent"); // already a member: nothing to pay
+        var title = intent === "founding" && !r.json.member ? "Almost there" : "You're on the list";
+        if (successTitle) successTitle.textContent = you ? title + ", " + you + "." : title + ".";
         body.hidden = true;
         success.hidden = false;
         if (successTitle) successTitle.focus({ preventScroll: true });
-        track("waitlist_submit", { source: source, help: data.help });
+        track("waitlist_submit", { source: source, intent: intent, help: data.help });
         if (!r.json.member) maybeOffer();
       })
       .catch(function () {
@@ -308,11 +323,18 @@
   function maybeOffer() {
     if (!offer || !window.tmSite) return;
     window.tmSite.then(function (site) {
-      if (!site || !site.betaOpen || success.hidden) return;
+      if (!(window.tmFounding && window.tmFounding()) || success.hidden) return;
+      // Until Stripe is connected (betaOpen false) there's no pay button: we email them a payment link instead.
+      var canPay = Boolean(site && site.betaOpen);
       offer.hidden = false;
-      if (shareBox) shareBox.hidden = true;
+      if (offerPay) offerPay.hidden = !canPay;
+      if (offerStripe) offerStripe.hidden = !canPay;
+      if (offerSkipP) offerSkipP.hidden = !canPay;
+      if (offerSoon) offerSoon.hidden = canPay;
+      if (shareBox) shareBox.hidden = canPay;
       if (offerError) offerError.textContent = "";
-      track("beta_offer", { source: source });
+      if (stepNum && intent === "founding") { stepNum.textContent = "3"; if (progress) progress.style.width = "100%"; }
+      track("beta_offer", { source: source, intent: intent, canPay: canPay });
     });
   }
   if (offerPay) offerPay.addEventListener("click", function () {
@@ -320,7 +342,7 @@
     offerPay.disabled = true;
     offerPay.classList.add("is-loading");
     if (offerError) offerError.textContent = "";
-    track("beta_checkout", { source: source });
+    track("beta_checkout", { source: source, intent: intent });
     fetch("/api/beta/checkout", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -343,7 +365,7 @@
   if (offerSkip) offerSkip.addEventListener("click", function () {
     offer.hidden = true;
     if (shareBox) shareBox.hidden = false;
-    track("beta_skip", { source: source });
+    track("beta_skip", { source: source, intent: intent });
   });
 
   // Keep step 2's heading in sync if they go back and change the name.

@@ -1,5 +1,5 @@
 // Marketing site server (Express). Serves public/ with the settings in public/serve.json, plus:
-//   /api/site                public settings for the page: prices, lock, counters, live signup count
+//   /api/site                public settings for the page: prices, lock, live signup and founding member counts
 //   /api/waitlist(/count)    free waitlist signups (server/waitlist.mjs)
 //   /api/beta/*              paid beta: Stripe checkout, welcome page, account linking, billing portal (server/billing.mjs)
 //   /api/stripe/webhook      Stripe events
@@ -39,16 +39,22 @@ app.use("/api", (_req, res, next) => {
 app.get("/api/auth/config", authConfig);
 app.get("/api/site", wrap(async (_req, res) => {
   const s = await getSettings();
-  const count = await signupCount();
+  const [count, founding] = await Promise.all([signupCount(), billing.foundingCount()]);
+  const spotsFull = founding !== null && founding >= s.foundingSpots;
   res.set("Cache-Control", "public, max-age=30");
   res.json({
     prices: { regularCents: s.regularPriceCents, betaCents: s.betaPriceCents, lockedCents: s.lockedPriceCents },
     lockMonths: s.lockMonths,
     terms: describe(s),
-    betaOpen: s.betaOpen && billing.checkoutReady(),
+    // foundingOpen: the page leads with the founding-member offer (pay the first month, lock in the price).
+    // betaOpen: that payment can be taken now (Stripe is connected). Until then the offer says we'll email a payment link.
+    foundingOpen: s.betaOpen && !spotsFull,
+    betaOpen: s.betaOpen && billing.checkoutReady() && !spotsFull,
+    spotsFull,
     foundingSpots: s.foundingSpots,
+    foundingMembers: founding, // paid founding members (not free waitlist signups)
     showCountFrom: s.showCountFrom,
-    count: count === null ? null : count + s.countBaseline,
+    count: count === null ? null : count + s.countBaseline, // waitlist signups
     appUrl: s.appUrl,
   });
 }));

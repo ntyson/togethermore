@@ -25,7 +25,8 @@ npm start
 Then open http://localhost:3000 (`npm start` builds the account pages first). To save signups locally, start it with
 `DATABASE_URL=postgresql://…` pointing at any Postgres database; the tables are created on first start. Without Clerk keys,
 local runs have no sign-in at all and `/admin` is open (only off Railway: on Railway, `/admin` stays locked until Clerk is
-set up). Without `STRIPE_SECRET_KEY`, the paid beta is closed and the page only offers the free waitlist.
+set up). Without `STRIPE_SECRET_KEY`, the page still leads with the founding-member offer, but there's no pay button yet: the
+form says we'll email a payment link.
 
 ## Deploy on Railway
 
@@ -44,15 +45,15 @@ From then on, every push to that branch redeploys.
 
 | Path | What it is |
 | --- | --- |
-| `public/index.html` | The landing page: hero ("Be there for them / Even when you can't" + live signup count), the problem (with sourced figures), the answer (comfort, a more active mind, real-time connection), how it works, trust, Founding 1,000 (with the beta price once it's open), FAQ (with FAQPage structured data), final call to action. The waitlist form ends with the beta offer |
+| `public/index.html` | The landing page: hero ("Be there for them / Even when you can't" + live signup count), the problem (with sourced figures), the answer (comfort, a more active mind, real-time connection), how it works, trust, Founding 1,000, FAQ (with FAQPage structured data), final call to action. Every button leads with the founding-member offer (regular price struck through, founding price), with "or join the waitlist" under it. The form ends with the payment step |
 | `public/welcome.html` | `/welcome`: after paying. Confirms the membership, creates or signs in to the account, links the payment to it |
 | `public/admin.html` | `/admin`: the admin dashboard (admins only) |
 | `public/auth.html` | `/sign-in` and `/sign-up` (Clerk) |
 | `public/terms.html`, `public/privacy.html` | Legal pages (text copied word for word from the current site) |
 | `public/css/styles.css` | All styles |
 | `public/js/config.js` | **Settings you can edit**: where the form posts, founding counter, share text and email subject |
-| `public/js/main.js` | Nav, scroll reveals, live count, beta prices from `/api/site`, modal helper, share links (WhatsApp, text, email, copy), analytics hook |
-| `public/js/waitlist.js` | Two-step waitlist form (who it's for, then you), then the beta offer (pay now, or stay on the waitlist) |
+| `public/js/main.js` | Nav, scroll reveals, live counts, founding mode and prices from `/api/site`, modal helper, share links (WhatsApp, text, email, copy), analytics hook |
+| `public/js/waitlist.js` | The form (who it's for, then you), then the founding-member payment (pay now, or stay on the waitlist) |
 | `public/images/`, `public/videos/` | Brand assets (videos re-encoded to MP4 for faster loading) |
 | `public/serve.json` | Page addresses (`/`, `/welcome`, `/admin`, `/sign-in`, `/sign-up`), no directory listings, caching and security headers |
 | `public/build/` | Built by `npm run build` from `client/` (not in git) |
@@ -132,15 +133,17 @@ from whoever writes your legal pages.
 
 ## Social proof: the live signup count
 
-"Join N families already on the waitlist" (under the hero button) and the "N of 1,000 spots claimed" founding counter both show
-the **real number of rows in the `waitlist` table**, from `GET /api/site` (cached for a minute). Set these in
+"Join N families already on the waitlist" (under the hero button) shows the **real number of rows in the `waitlist` table**.
+The founding counter ("N of 1,000 founding spots claimed") shows the **real number of paid founding members** (first month
+paid and still a member) while the founding offer is open or full; with the beta closed in `/admin` it counts waitlist signups
+instead ("N of 1,000 spots claimed"). Both come from `GET /api/site` (cached for a minute). Set these in
 **`/admin` → Pricing & page**:
 
 | Setting | What it does |
 | --- | --- |
 | Show the live signup count from | Both stay hidden until the count reaches this (default 50), because a tiny number can put people off |
 | Signups before the database | Real signups collected before the database existed (e.g. on the old waitlist), added to the live count. Never a made-up number |
-| Founding spots | The size of the founding group (default 1,000) |
+| Founding spots | The size of the founding group (default 1,000). Once that many people have paid, checkout closes and the page goes back to the waitlist |
 
 `spotsClaimed` in `public/js/config.js` is `"auto"` (the live count); a number shows that number, `null` hides the counter.
 Without a database the count is `null` and both stay hidden.
@@ -149,8 +152,18 @@ Without a database the count is `null` and both stay hidden.
 
 ### How the beta works
 
-Joining the waitlist is free. Right after someone joins, the form offers the **beta**: pay the first month now to save a place
-and lock in the price. Skipping it leaves them on the waitlist, as before.
+The beta is sold as becoming a **founding member**. Every button on the page leads with it: "Become a founding member", the
+regular price struck through next to the founding price ("~~$999/mo~~ $499/mo, locked in for 12 months"), and a quieter "or
+join the waitlist" link. The form asks who it's for and who you are (saved to the waitlist), then goes straight to paying the
+first month. Skipping the payment, or using the waitlist link, leaves them on the waitlist; the waitlist link still offers the
+founding price after they join. The page never says "no credit card".
+
+- The strikethrough is only honest if **$999 a month is a real price you charge** (it's what founding members pay once their
+  lock ends). It comes from the regular price in `/admin`, as does "You save $6,000 over your first 12 months".
+- `?preview=founding` on the page shows the founding version even when the beta is closed in `/admin`.
+- Analytics events carry `intent` (`founding` or `waitlist`), and the waitlist row's `source` says which button was used
+  (`hero`, `founding`, `final`, `sticky`, `nav` lead to payment; `hero-waitlist`, `founding-waitlist`, `final-waitlist` are the
+  waitlist links).
 
 1. **At sign-up, only the first month is charged** (a one-time Stripe payment; the card is saved for later). The member then
    waits as *paid, waiting for activation*. Nothing else is charged and their months haven't started.
@@ -168,7 +181,9 @@ and lock in the price. Skipping it leaves them on the waitlist, as before.
 - After activation, members cancel any time from **Manage billing or cancel** on `/welcome` (Stripe's customer portal). They
   keep access to the end of the month they paid for. Before activation there's nothing to cancel in Stripe: the page asks
   them to email us. To refund a first payment, refund it in the Stripe dashboard; the member then shows as *refunded*.
-- The page shows the beta only when it's open in `/admin` **and** Stripe is set up.
+- The page shows the founding offer while the beta is open in `/admin` and founding spots are left. Until Stripe is set up
+  there's no pay button: the form says "Your place is saved. We'll email you a secure link to pay your first month", and the
+  waitlist `source` tells you who came from a founding button. With the beta closed or full, the page offers the waitlist only.
 
 ### What happens after paying
 

@@ -17,7 +17,7 @@ function show(id) {
 
 function renderMember(m) {
   const first = m.name ? String(m.name).trim().split(/\s+/)[0] : "";
-  $("title").textContent = first ? `You're in, ${first}.` : "You're in.";
+  $("title").textContent = first ? `You're a founding member, ${first}.` : "You're a founding member.";
   $("price").innerHTML = `${escapeHtml(m.terms.locked)}<small>/mo</small>`;
   $("lock").textContent = m.terms.lock[0].toUpperCase() + m.terms.lock.slice(1);
   $("terms").textContent = m.terms.terms;

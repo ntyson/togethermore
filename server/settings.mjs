@@ -118,7 +118,19 @@ export function describe(s) {
       ? `After that, ${locked} a month for ${rest} more ${rest === 1 ? "month" : "months"}, then ${regular} a month.`
       : `After that, ${regular} a month.`;
   }
-  return { first, locked, regular, lock, terms: `${start} ${after} Cancel any time.` };
+  return { first, locked, regular, lock, save: savings(s), terms: `${start} ${after} Cancel any time.` };
+}
+
+/** What a founding member saves against the regular price ("You save $6,000 over your first 12 months."), or "" if nothing. */
+function savings(s) {
+  const perMonth = s.regularPriceCents - s.lockedPriceCents;
+  if (s.lockMonths === 0) {
+    // Every month at the locked price saves perMonth. Only say so if the first month saves at least as much.
+    return perMonth > 0 && s.betaPriceCents <= s.lockedPriceCents ? `You save ${money(perMonth)} every month.` : "";
+  }
+  const total = (s.regularPriceCents - s.betaPriceCents) + perMonth * (s.lockMonths - 1);
+  if (total <= 0) return "";
+  return s.lockMonths === 1 ? `You save ${money(total)} on your first month.` : `You save ${money(total)} over your first ${s.lockMonths} months.`;
 }
 
 function cents(v) {

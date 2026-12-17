@@ -582,15 +582,45 @@ body.modal-open { overflow: hidden; }
 .price-tag__amount { font-family: "Instrument Serif", Georgia, serif; font-size: clamp(56px, 7vw, 80px); line-height: 1; background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; padding: 0.04em 0.06em 0.16em; }
 .price-tag__amount small { font-size: 0.38em; }
 .price-tag__lock { font-weight: 600; font-size: 18px; }
-.price-tag__regular { color: var(--muted-2); font-size: 15px; }
 .founding__terms { margin-top: 12px; color: var(--muted-2); font-size: 14px; max-width: 520px; }
 .offer { text-align: center; padding: 22px; border-radius: 20px; margin: 18px 0 8px; background: linear-gradient(180deg, rgba(149, 64, 151, 0.08), rgba(34, 83, 162, 0.08)); border: 1px solid rgba(96, 35, 120, 0.18); }
 .offer h3 { font-size: 22px; margin-bottom: 4px; }
 .offer__price { font-family: "Instrument Serif", Georgia, serif; font-size: 52px; line-height: 1.05; background: var(--grad-deep); -webkit-background-clip: text; background-clip: text; color: transparent; padding: 0.04em 0.06em 0.16em; }
 .offer__price small { font-size: 0.4em; }
+.offer__prices { display: flex; align-items: baseline; justify-content: center; gap: 14px; }
+.offer__was { font-family: var(--serif); font-size: 30px; color: var(--text-muted); text-decoration-thickness: 2px; text-decoration-color: rgba(192, 57, 43, 0.8); }
+.offer__save { font-size: 15px; font-weight: 600; color: var(--purple-1); margin-top: 2px; }
+.offer__save:empty { display: none; }
 .offer__lock { font-weight: 600; }
 .offer__terms { font-size: 13px; color: var(--text-muted); margin: 10px auto 14px; max-width: 420px; }
 .offer .btn { width: 100%; }
 .offer__skip { margin-top: 10px; }
 .offer__error { color: #c0392b; font-size: 14px; margin-top: 8px; }
 .offer__error:empty { display: none; }
+
+/* ---------- Founding member offer (shown while the paid beta is open: html.is-founding, set by main.js) ---------- */
+html:not(.is-founding) .only-founding, html.is-founding .only-waitlist { display: none !important; }
+.modal:not(.is-founding-intent) .only-founding-intent, .modal.is-founding-intent .only-waitlist-intent { display: none !important; }
+.sr-only {
+  position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+  clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+/* "$999/mo  $499/mo  locked in for 12 months" under a button */
+.price-line { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: center; gap: 4px 12px; margin: 16px 0 0; font-size: 17px; color: var(--muted); }
+.price-line s, .price-tag__was, .sticky-cta s { text-decoration-thickness: 2px; text-decoration-color: rgba(255, 120, 130, 0.9); }
+.price-line__was { color: var(--muted-2); font-size: 18px; }
+.price-line__now { color: var(--white); font-size: 22px; font-weight: 700; }
+.final .price-line { margin-top: -18px; }
+.cta-alt { margin: 10px 0 0; font-size: 15px; color: var(--muted-2); }
+.cta-alt .link-btn { color: var(--muted); font-weight: 600; }
+.cta-alt .link-btn:hover { color: var(--white); }
+.final .cta-alt { margin-top: -26px; }
+.founding__lead { margin: 16px auto 0; max-width: 560px; color: var(--muted); font-size: 18px; }
+.price-tag__label { font-size: 13px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted-2); }
+.price-tag__row { display: flex; align-items: baseline; justify-content: center; gap: 18px; }
+.price-tag__was { font-family: var(--serif); font-size: clamp(30px, 3.6vw, 42px); color: var(--muted-2); line-height: 1; }
+.price-tag__save { color: #9fe3bd; font-weight: 600; font-size: 16px; }
+.price-tag__save:empty { display: none; }
+.founding .cta-alt { margin-top: 14px; }
+.sticky-cta s { opacity: 0.75; font-weight: 500; margin-left: 4px; }
+.offer__soon { font-weight: 600; margin: 6px auto 4px; max-width: 420px; }

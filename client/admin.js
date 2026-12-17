@@ -90,7 +90,7 @@ async function loadPricing() {
         <legend>Beta pricing</legend>
         ${PRICE_FIELDS.map(([k, label]) => `<label>${label}<span class="money"><span>$</span><input name="${k}" inputmode="decimal" value="${s[k] / 100}"></span><em data-err="${k}"></em></label>`).join("")}
         <label>Months the price is locked (including the first)<input name="lockMonths" inputmode="numeric" value="${s.lockMonths}"><small>0 means locked for as long as they stay a member.</small><em data-err="lockMonths"></em></label>
-        <label class="toggle"><input type="checkbox" name="betaOpen" ${s.betaOpen ? "checked" : ""}> Beta open for new members<small>Off: the page only offers the free waitlist.</small></label>
+        <label class="toggle"><input type="checkbox" name="betaOpen" ${s.betaOpen ? "checked" : ""}> Founding-member offer open<small>On: every button on the page leads with it. Off: the page offers the waitlist only.</small></label>
         <p class="preview" data-preview></p>
         <p class="muted">Changes apply to new members only. Each member keeps the terms they paid for.</p>
       </fieldset>

@@ -1,11 +1,11 @@
 <!DOCTYPE html>
-<html lang="en" class="no-js">
+<html lang="en" class="no-js is-founding">
 <head>
   <meta charset="utf-8">
   <script>document.documentElement.classList.remove("no-js")</script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>TogetherMore — Be there for them, even when you can't</title>
-  <meta name="description" content="A companion with your face, your voice and your family's stories. It comforts and engages the people you love so their mind stays active, day or night, and keeps you connected to every chat. Join the first 1,000 families, free.">
+  <meta name="description" content="A companion with your face, your voice and your family's stories. It comforts and engages the people you love so their mind stays active, day or night, and keeps you connected to every chat. Become one of the first 1,000 founding families.">
   <link rel="canonical" href="https://togethermore.ai/">
   <meta name="theme-color" content="#0e0c14">
 
@@ -26,7 +26,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Urbanist:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="preload" as="image" href="images/hero-bg.webp" type="image/webp">
-  <link rel="stylesheet" href="css/styles.css?v=10">
+  <link rel="stylesheet" href="css/styles.css?v=11">
 
   <script type="application/ld+json">
   {
@@ -49,7 +49,7 @@
           { "@type": "Question", "name": "Does it replace calls and visits?", "acceptedAnswer": { "@type": "Answer", "text": "No. Nothing replaces you. TogetherMore keeps them company in the hours in between, and gives you more to talk about when you're together." } },
           { "@type": "Question", "name": "Will they know it's AI?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. If they ask, it tells them honestly and kindly that it's an AI version, made by you so the two of you can chat any time." } },
           { "@type": "Question", "name": "What do they need?", "acceptedAnswer": { "@type": "Answer", "text": "A tablet, phone or computer with a camera and an internet connection. Once a chat starts, they just talk." } },
-          { "@type": "Question", "name": "What does it cost?", "acceptedAnswer": { "@type": "Answer", "text": "Joining the waitlist is free, with no credit card. Founding families get our best price when we launch." } },
+          { "@type": "Question", "name": "What does it cost?", "acceptedAnswer": { "@type": "Answer", "text": "Founding members pay their first month when they join, which locks in our best price. Not ready yet? Join the waitlist and decide later." } },
           { "@type": "Question", "name": "Is my information safe?", "acceptedAnswer": { "@type": "Answer", "text": "We never sell your information or share it for advertising. Ask us to delete it any time at hello@togethermore.ai." } }
         ]
       }
@@ -72,7 +72,9 @@
         <a href="#founding">Founding 1,000</a>
         <a href="#faq">FAQ</a>
       </nav>
-      <a class="btn btn--light btn--sm" href="#waitlist" data-waitlist-open data-cta="nav">Join the waitlist</a>
+      <a class="btn btn--light btn--sm" href="#waitlist" data-waitlist-open data-cta="nav" data-intent="founding">
+        <span class="only-waitlist">Join the waitlist</span><span class="only-founding">Lock in <span data-price="locked">$499</span>/mo</span>
+      </a>
     </div>
   </header>
 
@@ -88,15 +90,28 @@
             mind stays active, day or night. And you're connected to every chat.
           </p>
           <div class="hero__ctas">
-            <a class="btn btn--brand btn--lg" href="#waitlist" data-waitlist-open data-cta="hero">
-              Join the waitlist, free <span class="btn__arrow" aria-hidden="true">→</span>
+            <a class="btn btn--brand btn--lg" href="#waitlist" data-waitlist-open data-cta="hero" data-intent="founding">
+              <span class="only-waitlist">Join the waitlist</span><span class="only-founding">Become a founding member</span>
+              <span class="btn__arrow" aria-hidden="true">→</span>
             </a>
           </div>
+          <p class="price-line only-founding">
+            <s class="price-line__was"><span class="sr-only">Regular price </span><span data-price="regular">$999</span>/mo</s>
+            <strong class="price-line__now"><span class="sr-only">Founding member price </span><span data-price="locked">$499</span>/mo</strong>
+            <span class="price-line__note"><span data-price="lock">locked in for 12 months</span></span>
+          </p>
+          <p class="cta-alt only-founding">
+            or <a class="link-btn" href="#waitlist" data-waitlist-open data-cta="hero-waitlist" data-intent="waitlist">join the waitlist</a> and decide later
+          </p>
           <p class="hero__proof" data-proof hidden>Join <strong data-proof-count></strong> families already on the waitlist</p>
-          <ul class="assurances">
-            <li>Free to join</li>
-            <li>No credit card</li>
+          <ul class="assurances only-waitlist">
             <li>Takes 30 seconds</li>
+            <li>Personal help with setup</li>
+          </ul>
+          <ul class="assurances only-founding">
+            <li><span>Only <span data-spots>1,000</span> founding spots</span></li>
+            <li>Cancel any time</li>
+            <li>Personal help with setup</li>
           </ul>
         </div>
 
@@ -263,15 +278,24 @@
           <div class="founding__glow" aria-hidden="true"></div>
           <h2>Be one of the<br><em>first 1,000 families.</em></h2>
 
-          <div class="price-tag" data-pricing hidden>
-            <span class="price-tag__amount"><span data-price="locked">$499</span><small>/mo</small></span>
+          <p class="founding__lead only-founding">
+            Become a founding member: pay your first month today and keep our launch price while we open to
+            the first <span data-spots>1,000</span> families.
+          </p>
+
+          <div class="price-tag only-founding">
+            <span class="price-tag__label">Founding member price</span>
+            <span class="price-tag__row">
+              <s class="price-tag__was"><span class="sr-only">Regular price </span><span data-price="regular">$999</span>/mo</s>
+              <span class="price-tag__amount"><span class="sr-only">Founding member price </span><span data-price="locked">$499</span><small>/mo</small></span>
+            </span>
             <span class="price-tag__lock" data-price="lock-cap">Locked in for 12 months</span>
-            <span class="price-tag__regular"><span data-price="regular">$999</span>/mo after the beta</span>
+            <span class="price-tag__save" data-price="save">You save $6,000 over your first 12 months.</span>
           </div>
 
           <div class="counter" data-counter hidden>
             <div class="counter__row">
-              <span><strong data-counter-claimed>0</strong> of 1,000 spots claimed</span>
+              <span><strong data-counter-claimed>0</strong> of <span data-spots>1,000</span> <span data-counter-kind>founding </span>spots claimed</span>
               <span data-counter-left></span>
             </div>
             <div class="counter__bar"><span data-counter-bar></span></div>
@@ -282,13 +306,16 @@
             <li>Our best price, locked in</li>
             <li>Personal help with setup</li>
           </ul>
-          <a class="btn btn--brand btn--lg" href="#waitlist" data-waitlist-open data-cta="founding">
-            Claim my spot <span class="btn__arrow" aria-hidden="true">→</span>
+          <a class="btn btn--brand btn--lg" href="#waitlist" data-waitlist-open data-cta="founding" data-intent="founding">
+            <span class="only-waitlist">Claim my spot</span><span class="only-founding">Become a founding member</span>
+            <span class="btn__arrow" aria-hidden="true">→</span>
           </a>
-          <p class="founding__fine" data-founding-fine>Free to join. No credit card. Leave anytime.</p>
-          <p class="founding__terms" data-pricing hidden>
-            Join the waitlist free, then choose whether to pay your first month and lock in the beta price:
-            <span data-price="terms">$499 today, then $499 a month for the next 11 months, then $999 a month. Cancel any time.</span>
+          <p class="founding__fine only-waitlist">We'll email you as soon as your spot opens.</p>
+          <p class="cta-alt only-founding">
+            Not ready? <a class="link-btn" href="#waitlist" data-waitlist-open data-cta="founding-waitlist" data-intent="waitlist">Join the waitlist</a> instead.
+          </p>
+          <p class="founding__terms only-founding">
+            <span data-price="terms">$499 today for your first month, which starts when we activate your beta account. After that, $499 a month for 11 more months, then $999 a month. Cancel any time.</span>
           </p>
         </div>
       </div>
@@ -323,7 +350,7 @@
           </details>
           <details>
             <summary>What does it cost?</summary>
-            <p data-faq-cost>Joining the waitlist is free, with no credit card. Founding families get our best price when we launch.</p>
+            <p data-faq-cost>Founding members pay their first month when they join, which locks in our best price. Not ready yet? Join the waitlist and decide later.</p>
           </details>
           <details>
             <summary>Is my information safe?</summary>
@@ -338,9 +365,18 @@
       <div class="final__bg" aria-hidden="true"></div>
       <div class="container final__inner reveal">
         <h2>Give them someone to talk to,<br><em>every single day.</em></h2>
-        <a class="btn btn--brand btn--lg" href="#waitlist" data-waitlist-open data-cta="final">
-          Join the waitlist, free <span class="btn__arrow" aria-hidden="true">→</span>
+        <a class="btn btn--brand btn--lg" href="#waitlist" data-waitlist-open data-cta="final" data-intent="founding">
+          <span class="only-waitlist">Join the waitlist</span><span class="only-founding">Become a founding member</span>
+          <span class="btn__arrow" aria-hidden="true">→</span>
         </a>
+        <p class="price-line price-line--center only-founding">
+          <s class="price-line__was"><span class="sr-only">Regular price </span><span data-price="regular">$999</span>/mo</s>
+          <strong class="price-line__now"><span class="sr-only">Founding member price </span><span data-price="locked">$499</span>/mo</strong>
+          <span class="price-line__note"><span data-price="lock">locked in for 12 months</span></span>
+        </p>
+        <p class="cta-alt only-founding">
+          or <a class="link-btn" href="#waitlist" data-waitlist-open data-cta="final-waitlist" data-intent="waitlist">join the waitlist</a>
+        </p>
         <p class="final__share">
           Know a family who'd love this?
           <button class="link-btn" type="button" data-share>Share TogetherMore</button>
@@ -365,7 +401,10 @@
 
   <!-- Sticky mobile CTA -->
   <div class="sticky-cta" data-sticky-cta>
-    <a class="btn btn--brand btn--block" href="#waitlist" data-waitlist-open data-cta="sticky">Join the waitlist, free →</a>
+    <a class="btn btn--brand btn--block" href="#waitlist" data-waitlist-open data-cta="sticky" data-intent="founding">
+      <span class="only-waitlist">Join the waitlist →</span>
+      <span class="only-founding">Become a founding member <s><span class="sr-only">Regular price </span><span data-price="regular">$999</span></s> <span class="sr-only">now </span><span data-price="locked">$499</span>/mo</span>
+    </a>
   </div>
 
   <!-- ============ WAITLIST MODAL ============ -->
@@ -376,8 +415,8 @@
 
       <div data-waitlist-body>
         <div class="modal__top">
-          <p class="eyebrow">First 1,000 families</p>
-          <p class="stepper" data-stepper>Step <span data-step-num>1</span> of 2</p>
+          <p class="eyebrow"><span class="only-waitlist-intent">First 1,000 families</span><span class="only-founding-intent">Founding member</span></p>
+          <p class="stepper" data-stepper>Step <span data-step-num>1</span> of <span data-step-total>2</span></p>
         </div>
         <div class="progress" aria-hidden="true"><span data-progress></span></div>
 
@@ -428,7 +467,8 @@
           <!-- Step 2: you -->
           <div class="form__step" data-step="2" hidden>
             <h2 class="modal__title" data-step2-title tabindex="-1">Where should we send <span data-care-name>their</span> invite?</h2>
-            <p class="modal__sub">We'll email you as soon as your spot opens.</p>
+            <p class="modal__sub only-waitlist-intent">We'll email you as soon as your spot opens.</p>
+            <p class="modal__sub only-founding-intent">Next, you'll pay your first month to lock in your founding price.</p>
 
             <div class="form__row">
               <label class="field">
@@ -444,7 +484,7 @@
             </div>
 
             <button class="btn btn--brand btn--lg btn--block" type="submit">
-              <span class="btn__label">Join the waitlist</span>
+              <span class="btn__label"><span class="only-waitlist-intent">Join the waitlist</span><span class="only-founding-intent">Continue to payment</span></span>
               <span class="spinner" aria-hidden="true"></span>
             </button>
             <p class="form__submit-error" data-waitlist-submit-error role="alert"></p>
@@ -462,17 +502,25 @@
       <div class="success" data-waitlist-success hidden>
         <div class="success__badge" aria-hidden="true">♥</div>
         <h2 class="modal__title" tabindex="-1" data-success-title>You're on the list.</h2>
-        <p class="modal__sub">We'll be in touch at <strong data-waitlist-success-email></strong> as soon as your spot opens.</p>
+        <p class="modal__sub only-waitlist-intent">We'll be in touch at <strong data-waitlist-success-email></strong> as soon as your spot opens.</p>
+        <p class="modal__sub only-founding-intent">You're on the waitlist as <strong data-waitlist-success-email></strong>. One last step to become a founding member.</p>
         <div class="offer" data-offer hidden>
-          <h3>Want to start sooner? Join the beta.</h3>
-          <p class="offer__intro">Pay your first month today to save your place and lock in your price.</p>
-          <div class="offer__price"><span data-price="locked">$499</span><small>/mo</small></div>
+          <h3><span class="only-waitlist-intent">Want to start sooner? Become a founding member.</span><span class="only-founding-intent">Lock in your founding price</span></h3>
+          <p class="offer__intro">Pay your first month to save your place and lock in your price.</p>
+          <div class="offer__prices">
+            <s class="offer__was"><span class="sr-only">Regular price </span><span data-price="regular">$999</span>/mo</s>
+            <div class="offer__price"><span class="sr-only">Founding member price </span><span data-price="locked">$499</span><small>/mo</small></div>
+          </div>
           <p class="offer__lock" data-price="lock-cap">Locked in for 12 months</p>
-          <p class="offer__terms"><span data-price="terms"></span> After the beta, the regular price is <span data-price="regular">$999</span>/mo.</p>
-          <button class="btn btn--brand btn--lg" type="button" data-offer-pay>Pay first month and lock in my price <span class="btn__arrow" aria-hidden="true">→</span></button>
+          <p class="offer__save" data-price="save">You save $6,000 over your first 12 months.</p>
+          <p class="offer__terms"><span data-price="terms"></span></p>
+          <button class="btn btn--brand btn--lg" type="button" data-offer-pay><span>Pay <span data-price="first">$499</span> and lock in my price</span> <span class="btn__arrow" aria-hidden="true">→</span></button>
+          <p class="offer__soon" data-offer-soon hidden>
+            Your place is saved. We'll email you a secure link to pay your first month and lock in this price.
+          </p>
           <p class="offer__error" data-offer-error role="alert"></p>
           <p class="offer__skip"><button class="link-btn link-btn--muted" type="button" data-offer-skip>Not now, keep me on the waitlist</button></p>
-          <p class="offer__terms">Secure checkout with Stripe.</p>
+          <p class="offer__terms" data-offer-stripe>Secure checkout with Stripe.</p>
         </div>
         <div class="success__share" data-success-share>
           <p><strong>Know another family who'd love this?</strong> Share TogetherMore with a brother, sister or friend.</p>

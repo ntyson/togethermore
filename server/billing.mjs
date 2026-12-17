@@ -27,11 +27,34 @@ export const BILLING = ["trialing", "active", "past_due"]; // has a subscription
 export const billingStatus = () => ({ stripe: Boolean(stripe), webhook: Boolean(WEBHOOK_SECRET), database: Boolean(pool) });
 export const checkoutReady = () => Boolean(stripe && pool);
 
+// Founding members: everyone who has paid their first month and is still a member (LIVE). There are only
+// `foundingSpots` of them (set in /admin); checkout closes once they're all taken.
+let foundingCache = { at: 0, value: null, pending: null };
+async function countFounding() {
+  const { rows } = await query(`SELECT count(*)::int AS n FROM beta_members WHERE status = ANY($1)`, [LIVE]);
+  return rows[0].n;
+}
+/** The number of founding members, cached for a minute (null without a database, or if it can't be read). */
+export async function foundingCount() {
+  if (!pool) return null;
+  if (Date.now() - foundingCache.at > 60_000) {
+    foundingCache.pending ??= countFounding()
+      .then((n) => { foundingCache.at = Date.now(); foundingCache.value = n; })
+      .catch((err) => console.error("billing: couldn't count founding members:", err.message))
+      .finally(() => { foundingCache.pending = null; });
+    await foundingCache.pending;
+  }
+  return foundingCache.value;
+}
+
 /** POST /api/beta/checkout { email, name, waitlistId?, source? } → { url } of a Stripe Checkout page. */
 export async function createCheckout(req, res) {
   if (!checkoutReady()) return res.status(503).json({ error: "Beta sign-up isn't open yet. You're on the waitlist, and we'll email you." });
   const s = await getSettings();
   if (!s.betaOpen) return res.status(409).json({ error: "The beta is full right now. You're on the waitlist, and we'll email you." });
+  if ((await countFounding()) >= s.foundingSpots) {
+    return res.status(409).json({ error: "All the founding spots are taken. You're on the waitlist, and we'll email you." });
+  }
 
   const body = req.body || {};
   const email = String(body.email || "").trim().slice(0, 254) || req.user?.email || "";
@@ -61,13 +84,13 @@ export async function createCheckout(req, res) {
     mode: "payment",
     line_items: [
       {
-        price_data: { currency: "usd", unit_amount: s.betaPriceCents, product_data: { name: "TogetherMore beta: first month", description: terms.terms } },
+        price_data: { currency: "usd", unit_amount: s.betaPriceCents, product_data: { name: "TogetherMore founding member: first month", description: terms.terms } },
         quantity: 1,
       },
     ],
     ...(customer ? { customer } : { customer_email: email, customer_creation: "always" }),
     // Save the card: the monthly payments after activation are charged to it.
-    payment_intent_data: { setup_future_usage: "off_session", description: "TogetherMore beta: first month", metadata },
+    payment_intent_data: { setup_future_usage: "off_session", description: "TogetherMore founding member: first month", metadata },
     client_reference_id: userId || (waitlistId ? `waitlist-${waitlistId}` : undefined),
     metadata,
     custom_text: { submit: { message: `${terms.terms} Your price is ${terms.lock}.` } },

@@ -167,6 +167,9 @@ when it stops the old container on each deploy. Through npm, that showed up as a
   **connected in real time**. Say it in that everyday, general-wellness language. Don't publish "therapeutic", "treatment",
   "monitoring" or anything tied to a condition until the user has legal sign-off (they described it as a therapeutic tool).
   Social proof must be real: the live signup count, sourced statistics, real quotes. Never invent testimonials or numbers.
+  **We do take a card** (the founding member's first month): never write "no credit card" or "free to join" on the page. Every
+  button leads with "Become a founding member" and the regular price struck through; "or join the waitlist" is the quiet
+  second option. The strikethrough needs $999 to be a real price they charge.
   The form asks "How much help do they need day to day?" (stored as `help`). Only the server-side forward to the old waitlist
   API turns that into its required `dementia` field (see README.md); keep that word out of the browser code.
 - Product decisions on record: if the loved one sincerely asks, the AI version says it's an AI. It gives no medical advice.
@@ -179,7 +182,9 @@ when it stops the old container on each deploy. Through npm, that showed up as a
   local Postgres, headless Chromium), not yet with real Stripe or Clerk. Prices live in `/admin` (defaults: $999/mo
   regular, $499 first month, $499/mo locked for 12 months; `lockMonths` 0 = for life). The user said both "locked in for
   life" and "$499 lasts one year", then confirmed one year, so 12 is the default. Price changes apply to new members
-  only. **Only the first month is charged at sign-up** (one-time payment, card saved; status `awaiting_activation`). The
+  only. The page leads with the **founding-member offer** whenever the beta is open in /admin and founding spots are left
+  (`/api/site` `foundingOpen`); without Stripe keys it says we'll email a payment link instead of showing a pay button
+  (`betaOpen` = payable). Checkout closes when `foundingSpots` people have paid. **Only the first month is charged at sign-up** (one-time payment, card saved; status `awaiting_activation`). The
   other 11 months start when an admin clicks **Activate** in /admin → Members (user, Dec 16): that creates the
   subscription with a 1-month trial (the prepaid month) and the lock coupon (`billing.mjs` → `activateMember`). Needs the site variables above, a Stripe webhook to `/api/stripe/webhook` and Stripe's customer portal turned on
   (README.md). The demo doesn't read `beta_members` yet (link by `user_id` = the Clerk user id = `owner_id`).
