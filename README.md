@@ -143,14 +143,14 @@ Without a database the count is `null` and both stay hidden.
 
 ## Prices
 
-The founding offer is plain text in `public/index.html`. Today it says: ~~$1,999/mo~~ **$499/mo for your first 12 months + 3
-months free**, "You save $23,997 over your first 15 months", and in full:
+The founding offer is plain text in `public/index.html`. Today it says: ~~$1,999/mo~~ **$599/mo for your first 12 months + 3
+months free**, "You save $22,797 over your first 15 months", and in full:
 
-> Founding member price: $499 a month for your first 12 months, plus 3 months free. Then it's $1,999 a month. You pay your
-> first month ($499) when you join, and your membership starts that day. Your 3 free months come next, so your next payment
+> Founding member price: $599 a month for your first 12 months, plus 3 months free. Then it's $1,999 a month. You pay your
+> first month ($599) when you join, and your membership starts that day. Your 3 free months come next, so your next payment
 > is 4 months later. Cancel any time.
 
-To change a price, search `index.html` for `$499`, `$1,999` and `23,997` (the hero, the sticky mobile button, the Founding
+To change a price, search `index.html` for `$599`, `$1,999` and `22,797` (the hero, the sticky mobile button, the Founding
 1,000 card, the offer in the form's thank-you screen and the FAQ). The strikethrough is only honest if
 the regular price is a real price you charge.
 

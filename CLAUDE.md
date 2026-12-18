@@ -99,9 +99,9 @@ showed up as a "Deployment crashed" every time.
 - **The site is a static landing page** (user, Dec 17: "strip the EPD, any clerk, etc. This should just be a static landing
   page"). Kept: the waitlist form saving to Postgres and forwarding to the old waitlist API, and the live signup count
   (`GET /api/waitlist/count`), so leads aren't lost and the `dementia` field stays server-side. **Prices are plain text in
-  `public/index.html`** (README.md → Prices), using the last /admin values: ~~$1,999/mo~~ **$499/mo for your first 12
-  months + 3 months free**, "You save $23,997 over your first 15 months", and the terms "Founding member price: $499 a month
-  for your first 12 months, plus 3 months free. Then it's $1,999 a month. You pay your first month ($499) when you join, and
+  `public/index.html`** (README.md → Prices), using the last /admin values: ~~$1,999/mo~~ **$599/mo for your first 12
+  months + 3 months free**, "You save $22,797 over your first 15 months", and the terms "Founding member price: $599 a month
+  for your first 12 months, plus 3 months free. Then it's $1,999 a month. You pay your first month ($599) when you join, and
   your membership starts that day. Your 3 free months come next, so your next payment is 4 months later. Cancel any time."
   The live count shows from 200 signups (`showCountFrom` in `public/js/config.js`). Founding-member buttons (`source` hero,
   nav, founding, final, sticky) end with "We'll email you a secure link to pay your first month": **the user sends those
