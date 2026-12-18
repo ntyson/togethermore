@@ -1,7 +1,7 @@
 # TogetherMore website
 
-> **New here (or a new Claude chat)?** Start with [`CLAUDE.md`](CLAUDE.md). It covers what TogetherMore is, both apps in this
-> repo (this marketing site and the clone demo in [`app/`](app/README.md)), the folder layout, and how Railway deploys them.
+> **New here (or a new Claude chat)?** Start with [`CLAUDE.md`](CLAUDE.md). It covers what TogetherMore is, the folder
+> layout, and how Railway deploys the site. The clone demo now lives in its own repo, `ntyson/togethermoreapp`.
 
 The marketing and waitlist site for [togethermore.ai](https://togethermore.ai). It's built to bring in the **founding 1,000 families**.
 
@@ -12,8 +12,8 @@ it and adds the two things a static page can't do on its own:
 - `GET /api/waitlist/count`: the live signup count ("Join N families", the founding counter).
 
 There are no payments, accounts or admin pages on the site. (They were removed in Dec 2026: the site used to take the
-founding member's first payment with Easy Pay Direct, with Clerk sign-in and a `/admin`. It's all in git history.) The demo
-app in `app/` still has its own Clerk sign-in.
+founding member's first payment with Easy Pay Direct, with Clerk sign-in and a `/admin`. It's all in git history.) The clone demo
+(its own repo now, `ntyson/togethermoreapp`) has its own Clerk sign-in.
 
 ## Run locally
 
