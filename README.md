@@ -101,6 +101,22 @@ SELECT created_at, name, email, source FROM waitlist WHERE source NOT LIKE '%-wa
 SELECT coalesce(utm_source, 'direct') AS channel, count(*) FROM waitlist GROUP BY 1 ORDER BY 2 DESC;
 ```
 
+### Questions ("Request more info")
+
+The "Request more info" buttons (hero, Founding 1,000 card, under the FAQ, final section) open a short form: what the
+question is about (`offer`, `pricing`, `product` or `other`), the question, name and email. `POST /api/questions`
+(`server/questions.mjs`) saves it to the `questions` table, which is created automatically. **Nothing is emailed**, so check
+the table and reply from hello@togethermore.ai. `source` is the button (`hero-question`, `founding-question`,
+`faq-question`, `final-question`). A link to `https://togethermore.ai/#ask` opens the form. Without a database, the form
+asks visitors to email hello@togethermore.ai instead.
+
+```sql
+-- questions still waiting for a reply
+SELECT id, created_at, name, email, topic, message FROM questions WHERE answered_at IS NULL ORDER BY created_at;
+-- after you reply
+UPDATE questions SET answered_at = now() WHERE id = 123;
+```
+
 ### The old waitlist API
 
 Every signup is also passed on to the waitlist API the site used before

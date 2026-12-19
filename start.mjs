@@ -2,12 +2,14 @@
 // the only thing a static page can't do on its own is keep signups, so the server adds:
 //   POST /api/waitlist        waitlist signups: saved to Postgres, also forwarded to the old waitlist API (server/waitlist.mjs)
 //   GET  /api/waitlist/count  the live signup count for "Join N families" and the founding counter
+//   POST /api/questions       "Ask a question" form: saved to the `questions` table (server/questions.mjs)
 // It exits cleanly on SIGTERM so Railway doesn't mark the old deployment "crashed" on redeploy.
 import fs from "node:fs";
 import express from "express";
 import handler from "serve-handler";
 import { close as closeDb } from "./server/db.mjs";
 import { startWaitlist, handleWaitlist, handleWaitlistCount } from "./server/waitlist.mjs";
+import { handleQuestion } from "./server/questions.mjs";
 
 const config = { ...JSON.parse(fs.readFileSync(new URL("./public/serve.json", import.meta.url))), public: "public" };
 const port = Number(process.env.PORT) || 3000;
@@ -19,6 +21,7 @@ const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).cat
 // The waitlist reads its own body (with its own size limit and error messages).
 app.all("/api/waitlist", wrap(handleWaitlist));
 app.all("/api/waitlist/count", wrap(handleWaitlistCount));
+app.all("/api/questions", wrap(handleQuestion));
 app.use("/api", (_req, res) => res.status(404).json({ error: "Not found." }));
 app.use("/api", (err, _req, res, _next) => {
   console.error("api error:", err.message);

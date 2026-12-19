@@ -209,12 +209,12 @@ function forwardUrl(value) {
 }
 
 /** A trimmed single-line string of at most `max` characters ("" for anything else). */
-function text(value, max) {
+export function text(value, max) {
   if (typeof value !== "string" && typeof value !== "number") return "";
   return String(value).replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, max);
 }
 
-function readBody(req) {
+export function readBody(req) {
   return new Promise((resolve, reject) => {
     if (Number(req.headers["content-length"]) > MAX_BODY) {
       req.resume();
@@ -235,7 +235,7 @@ function readBody(req) {
 }
 
 // Railway's proxy appends the caller's address, so the last X-Forwarded-For entry is the one to trust.
-function clientIp(req) {
+export function clientIp(req) {
   const xff = String(req.headers["x-forwarded-for"] || "").split(",").map((s) => s.trim()).filter(Boolean);
   return xff.at(-1) || req.socket.remoteAddress || "unknown";
 }
@@ -253,7 +253,7 @@ setInterval(() => {
   for (const [ip, times] of hits) if (times.every((t) => now - t >= RATE_WINDOW_MS)) hits.delete(ip);
 }, RATE_WINDOW_MS).unref();
 
-function send(res, status, body, headers = {}) {
+export function send(res, status, body, headers = {}) {
   if (res.headersSent) return;
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...headers });
   res.end(JSON.stringify(body));

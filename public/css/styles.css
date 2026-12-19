@@ -564,3 +564,25 @@ body.modal-open { overflow: hidden; }
 .price-line__free { font-size: 18px; }
 .price-tag__free { font-size: 20px; }
 .offer__free { font-weight: 700; color: #1e8a52; font-size: 17px; margin: -2px 0 2px; }
+
+/* ---------- "Request more info" buttons and the question form ---------- */
+.btn--ask { margin-top: 16px; }
+.final .final__ask { margin-top: -12px; }
+.founding .btn--ask { margin-top: 12px; }
+.btn--dark-outline { background: transparent; border-color: rgba(28, 23, 36, 0.28); color: var(--text); }
+.btn--dark-outline:hover { background: rgba(28, 23, 36, 0.06); }
+.faq-ask { margin-top: 40px; display: grid; justify-items: center; gap: 14px; text-align: center; }
+.faq-ask p { margin: 0; color: var(--text-muted); font-size: 17px; }
+.choices--4 { grid-template-columns: repeat(4, 1fr); }
+.choices--4 .choice span { padding-inline: 4px; font-size: 15px; }
+.field textarea {
+  width: 100%; font: inherit; font-size: 16px; color: var(--text); resize: vertical; min-height: 110px;
+  padding: 14px 15px; border-radius: 12px; border: 1px solid rgba(28, 23, 36, 0.16); background: var(--white);
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+.field textarea:focus { outline: none; border-color: var(--blue-1); box-shadow: 0 0 0 4px rgba(34, 83, 162, 0.14); }
+.field textarea.is-invalid { border-color: #d64545; box-shadow: 0 0 0 4px rgba(214, 69, 69, 0.12); }
+@media (max-width: 640px) {
+  .choices--4 { grid-template-columns: repeat(2, 1fr); }
+  .hero .btn--ask, .founding .btn--ask, .final .final__ask { width: 100%; }
+}

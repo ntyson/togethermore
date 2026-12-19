@@ -139,7 +139,7 @@
     modal.addEventListener("keydown", function (e) {
       if (e.key !== "Tab") return;
       var f = Array.prototype.filter.call(
-        modal.querySelectorAll("a[href], button:not([disabled]), input:not([tabindex='-1'])"),
+        modal.querySelectorAll("a[href], button:not([disabled]), input:not([tabindex='-1']), textarea"),
         function (el) { return el.offsetParent !== null; }
       );
       if (!f.length) return;

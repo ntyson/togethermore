@@ -26,7 +26,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Urbanist:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="preload" as="image" href="images/hero-bg.webp" type="image/webp">
-  <link rel="stylesheet" href="css/styles.css?v=18">
+  <link rel="stylesheet" href="css/styles.css?v=19">
 
   <script type="application/ld+json">
   {
@@ -103,6 +103,7 @@
             <span class="price-line__term">for your first 12 months</span>
             <span class="price-line__free">+ 90 days free</span>
           </p>
+          <button class="btn btn--ghost btn--ask" type="button" data-question-open data-cta="hero-question">Request more info</button>
           <p class="hero__proof" data-proof hidden>Join <strong data-proof-count></strong> families already signed up</p>
           <ul class="assurances">
             <li>90 days free</li>
@@ -309,6 +310,7 @@
             Join the founding member beta
             <span class="btn__arrow" aria-hidden="true">→</span>
           </a>
+          <button class="btn btn--ghost btn--ask" type="button" data-question-open data-cta="founding-question">Request more info</button>
           <p class="founding__terms">
             Founding member beta: 90 days of free access, then $599 a month for 12 months. After that it's $1,999 a month. You pay your first month ($599) when you join, and your membership starts that day. That month is added on after your 90 free days, so your next payment is 90 days plus one month after you join. Cancel any time.
           </p>
@@ -356,6 +358,10 @@
             <p>We never sell your information or share it for advertising. Ask us to delete it any time at hello@togethermore.ai.</p>
           </details>
         </div>
+        <div class="faq-ask reveal">
+          <p>Still have questions about the offer, pricing or the product?</p>
+          <button class="btn btn--dark-outline" type="button" data-question-open data-cta="faq-question">Request more info</button>
+        </div>
       </div>
     </section>
 
@@ -374,6 +380,7 @@
           <span class="price-line__term">for your first 12 months</span>
           <span class="price-line__free">+ 90 days free</span>
         </p>
+        <button class="btn btn--ghost btn--ask final__ask" type="button" data-question-open data-cta="final-question">Request more info</button>
         <p class="final__share">
           Know a family who'd love this?
           <button class="link-btn" type="button" data-share>Share TogetherMore</button>
@@ -527,10 +534,79 @@
     </div>
   </div>
 
+  <!-- ============ QUESTION MODAL ("Request more info") ============ -->
+  <div class="modal" data-question-modal aria-hidden="true">
+    <div class="modal__backdrop" data-question-close></div>
+    <div class="modal__dialog" role="dialog" aria-modal="true" aria-labelledby="question-title">
+      <button class="modal__close" type="button" data-question-close aria-label="Close">×</button>
+
+      <div data-question-body>
+        <div class="modal__top"><p class="eyebrow">Request more info</p></div>
+        <form class="form" data-question-form novalidate data-question-endpoint="/api/questions">
+          <div class="hp" aria-hidden="true">
+            <label>Website (leave blank) <input type="text" name="website" tabindex="-1" autocomplete="off"></label>
+          </div>
+          <div class="form__step">
+            <h2 class="modal__title" id="question-title">What would you like to know?</h2>
+            <p class="modal__sub">Ask us anything about the founding member beta. We'll reply by email.</p>
+
+            <fieldset class="field field--choices">
+              <legend>Your question is about</legend>
+              <div class="choices choices--4">
+                <label class="choice"><input type="radio" name="topic" value="offer"><span>The offer</span></label>
+                <label class="choice"><input type="radio" name="topic" value="pricing"><span>Pricing</span></label>
+                <label class="choice"><input type="radio" name="topic" value="product"><span>The product</span></label>
+                <label class="choice"><input type="radio" name="topic" value="other"><span>Something else</span></label>
+              </div>
+              <small class="field__error" data-error-for="topic"></small>
+            </fieldset>
+
+            <label class="field">
+              <span>Your question</span>
+              <textarea name="message" rows="4" maxlength="4000" required></textarea>
+              <small class="field__error" data-error-for="message"></small>
+            </label>
+
+            <div class="form__row">
+              <label class="field">
+                <span>Your name</span>
+                <input type="text" name="name" autocomplete="name" required>
+                <small class="field__error" data-error-for="name"></small>
+              </label>
+              <label class="field">
+                <span>Your email</span>
+                <input type="email" name="email" autocomplete="email" inputmode="email" required>
+                <small class="field__error" data-error-for="email"></small>
+              </label>
+            </div>
+
+            <button class="btn btn--brand btn--lg btn--block" type="submit">
+              <span class="btn__label">Send my question</span>
+              <span class="spinner" aria-hidden="true"></span>
+            </button>
+            <p class="form__submit-error" data-question-submit-error role="alert"></p>
+            <p class="form__fine">
+              Prefer email? Write to <a href="mailto:hello@togethermore.ai">hello@togethermore.ai</a>.
+              See our <a href="privacy.html" target="_blank" rel="noopener">Privacy Policy</a>. We never sell your data.
+            </p>
+          </div>
+        </form>
+      </div>
+
+      <div class="success" data-question-success hidden>
+        <div class="success__badge" aria-hidden="true">✓</div>
+        <h2 class="modal__title" tabindex="-1" data-question-success-title>Thanks, we got your question.</h2>
+        <p class="modal__sub">We'll reply to <strong data-question-success-email></strong> soon.</p>
+        <button class="link-btn link-btn--muted" type="button" data-question-close>Back to site</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" data-toast role="status" aria-live="polite"></div>
 
   <script src="js/config.js?v=7"></script>
-  <script src="js/main.js?v=8" defer></script>
+  <script src="js/main.js?v=9" defer></script>
   <script src="js/waitlist.js?v=10" defer></script>
+  <script src="js/questions.js?v=1" defer></script>
 </body>
 </html>

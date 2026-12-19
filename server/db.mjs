@@ -1,5 +1,5 @@
 // The site's database: the same Railway Postgres as the demo app (DATABASE_URL = ${{Postgres.DATABASE_URL}}).
-// The site only writes the `waitlist` table. (Tables from the old paid beta, `beta_members` and the `settings` row
+// The site only writes the `waitlist` and `questions` tables. (Tables from the old paid beta, `beta_members` and the `settings` row
 // 'site', are left as they were: the site no longer reads or writes them.)
 import pg from "pg";
 
@@ -24,6 +24,24 @@ CREATE TABLE IF NOT EXISTS waitlist (
   landing_page  TEXT,
   submissions   INTEGER NOT NULL DEFAULT 1,
   forwarded_at  TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS questions (
+  id            BIGSERIAL PRIMARY KEY,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  name          TEXT NOT NULL,
+  email         TEXT NOT NULL,
+  topic         TEXT NOT NULL,
+  message       TEXT NOT NULL,
+  source        TEXT,
+  utm_source    TEXT,
+  utm_medium    TEXT,
+  utm_campaign  TEXT,
+  utm_term      TEXT,
+  utm_content   TEXT,
+  referrer      TEXT,
+  landing_page  TEXT,
+  answered_at   TIMESTAMPTZ
 );
 `;
 
