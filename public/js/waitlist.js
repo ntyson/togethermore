@@ -8,7 +8,7 @@
  * Expects { success: true, id } on success, or { success: false, error?, fields?: { [name]: message } }.
  * Buttons with data-intent="founding" (every main button) use the founding-member wording and end with the founding
  * price and "we'll email you a secure link to pay your first month" (there's no payment on this site); `source` tells
- * founding signups apart. data-intent="waitlist" (the "or join the waitlist" links) keeps the plain waitlist wording.
+ * founding signups apart. No button uses data-intent="waitlist" now (every signup is the founding member beta); its wording is kept for old links.
  */
 (function () {
   "use strict";
@@ -42,7 +42,7 @@
   var openedAt = 0;
   var inFlight = false;
   var source = "direct";
-  var intent = "founding"; // "waitlist" when opened from a "Join the beta" button
+  var intent = "founding"; // "waitlist" only from a button with data-intent="waitlist" (none on the page now)
   var currentStep = 1;
   var track = window.tmTrack || function () {};
   var ctaSource = window.tmCtaSource || function () { return "direct"; };

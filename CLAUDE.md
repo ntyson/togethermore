@@ -85,12 +85,13 @@ showed up as a "Deployment crashed" every time.
   "monitoring" or anything tied to a condition until the user has legal sign-off (they described it as a therapeutic tool).
   Social proof must be real: the live signup count, sourced statistics, real quotes. Never invent testimonials or numbers.
   **Founding members pay** (their first month; for now by a payment link we email, the page says so): never write "no credit
-  card" or "free to join" on the page. Every button leads with "Become a founding member" and the regular price struck
-  through; a "Join the beta" ghost button (user, Dec 19: "replace waitlist with beta buttons") is the second option. It still
-  opens the same form with `data-intent="waitlist"`, and its `source` still ends `-waitlist`. The strikethrough needs the regular price to be a real price
-  they charge.
-  The hook (user, Dec 17): **founding members get into the beta first** (we're letting families in over the next 30 days)
-  and get **3 months free**; their membership starts the day they pay.
+  card" or "free to join" on the page. **One offer, the "founding member beta"** (user, Dec 19: the beta and founding membership "are the same. We should call it
+  founding member beta"). Every button says "Join the founding member beta" ("Join the beta" in the nav and sticky bar) with
+  the regular price struck through. There is no free waitlist option on the page any more. The strikethrough needs the
+  regular price to be a real price they charge.
+  The deal (user, Dec 19): **90 days of free access**; they **pay one month ($599) immediately, and it's added on to the end**
+  of the free days; they're **locked into $599 a month for 12 months**, then $1,999. We're letting families in over the next
+  30 days; their membership starts the day they join.
   The form asks "How much help do they need day to day?" (stored as `help`). Only the server-side forward to the old waitlist
   API turns that into its required `dementia` field (see README.md); keep that word out of the browser code.
 
@@ -101,14 +102,12 @@ showed up as a "Deployment crashed" every time.
   page"). Kept: the waitlist form saving to Postgres and forwarding to the old waitlist API, and the live signup count
   (`GET /api/waitlist/count`), so leads aren't lost and the `dementia` field stays server-side. **Prices are plain text in
   `public/index.html`** (README.md → Prices), using the last /admin values: ~~$1,999/mo~~ **$599/mo for your first 12
-  months + 3 months free**, "You save $22,797 over your first 15 months", and the terms "Founding member price: $599 a month
-  for your first 12 months, plus 3 months free. Then it's $1,999 a month. You pay your first month ($599) when you join, and
-  your membership starts that day. Your 3 free months come next, so your next payment is 4 months later. Cancel any time."
+  months + 90 days free**, "You save $22,797 over your first 15 months", and the terms "Founding member beta: 90 days of free access, then $599 a month for 12 months. After that it's $1,999 a month. You pay your first month ($599) when you join, and your membership starts that day. That month is added on after your 90 free days, so your next payment is 90 days plus one month after you join. Cancel any time."
   The live count shows from 200 signups (`showCountFrom` in `public/js/config.js`). Founding-member buttons (`source` hero,
   nav, founding, final, sticky) end with "We'll email you a secure link to pay your first month": **the user sends those
-  links**; waitlist links have `source` ending `-waitlist`. Open questions for the user: is the regular price $999 (what they
-  first said) or $1,999 (what /admin had)? Does "first 12 months" mean 12 paid months (15 calendar months with the free
-  ones, the current wording) or 12 calendar months?
+  links**. Older signups with `source` ending `-waitlist` came from the free waitlist links, now removed. Open question for
+  the user: is the regular price $999 (what they first said) or $1,999 (what /admin had)? The 12 months at $599 are read as
+  12 paid months, including the prepaid first month (15 months with the 90 free days).
 - Gradient text (`background-clip: text`) only paints inside its box: italic accents need the padding + negative margin in
   `h1 em, h2 em`, or their tails and slant get clipped.
 - **Signups are saved to Postgres when the site service has `DATABASE_URL`** (README.md → Waitlist database). Without it,

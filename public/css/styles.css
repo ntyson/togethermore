@@ -537,7 +537,7 @@ body.modal-open { overflow: hidden; }
   position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
   clip: rect(0 0 0 0); white-space: nowrap; border: 0;
 }
-/* "$999/mo  $499/mo for your first 12 months  + 3 months free" under a button */
+/* "$1,999/mo  $599/mo for your first 12 months  + 90 days free" under a button */
 .price-line { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: center; gap: 4px 12px; margin: 16px 0 0; font-size: 17px; color: var(--muted); }
 .price-line s, .price-tag__was, .sticky-cta s { text-decoration-thickness: 2px; text-decoration-color: rgba(255, 120, 130, 0.9); }
 .price-line__was { color: var(--muted-2); font-size: 18px; }
@@ -548,10 +548,6 @@ body.modal-open { overflow: hidden; }
 .cta-alt .link-btn { color: var(--muted); font-weight: 600; }
 .cta-alt .link-btn:hover { color: var(--white); }
 .final .cta-alt { margin-top: -26px; }
-.cta-beta { display: flex; flex-direction: column; align-items: center; gap: 10px; margin: 18px 0 0; }
-.cta-beta__note { font-size: 15px; color: var(--muted-2); }
-.final .cta-beta { margin-top: -14px; }
-@media (max-width: 640px) { .cta-beta .btn { width: 100%; } }
 .founding__lead { margin: 16px auto 0; max-width: 560px; color: var(--muted); font-size: 18px; }
 .price-tag__label { font-size: 13px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted-2); }
 .price-tag__row { display: flex; align-items: baseline; justify-content: center; gap: 18px; }

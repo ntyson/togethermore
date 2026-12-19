@@ -46,7 +46,7 @@ paid beta aren't used any more and can be deleted (the demo service still needs 
 
 | Path | What it is |
 | --- | --- |
-| `public/index.html` | The landing page: hero ("Be there for them / Even when you can't" + live signup count), the problem (with sourced figures), the answer (comfort, a more active mind, real-time connection), how it works, trust, Founding 1,000, FAQ (with FAQPage structured data), final call to action. Every button leads with the founding-member offer (regular price struck through, founding price), with a "Join the beta" button under it (the non-paying signup; internally still `data-intent="waitlist"`). **Prices are written in this file** (see [Prices](#prices)) |
+| `public/index.html` | The landing page: hero ("Be there for them / Even when you can't" + live signup count), the problem (with sourced figures), the answer (comfort, a more active mind, real-time connection), how it works, trust, Founding 1,000, FAQ (with FAQPage structured data), final call to action. Every button is the one offer, "Join the founding member beta" (regular price struck through, founding price); there's no free waitlist option. **Prices are written in this file** (see [Prices](#prices)) |
 | `public/terms.html`, `public/privacy.html` | Legal pages (text copied word for word from the current site) |
 | `public/css/styles.css` | All styles |
 | `public/js/config.js` | **Settings you can edit**: where the form posts, the founding counter, when the live count shows, share text and email subject |
@@ -75,8 +75,8 @@ answer is `{ "success": true, "id": "12" }`, or `{ "success": false, "error": "â
   Where they first came from (`source`, `utm_*`, `referrer`, `landing_page`) is kept from their first signup.
 - `help` is the answer to "How much help do they need day to day?": `a-little`, `some` or `a-lot`.
 - `source` is the button that opened the form. **Founding-member buttons**: `hero`, `nav`, `founding`, `final`, `sticky`
-  (these people were told we'll email them a secure link to pay their first month). **Waitlist links**: `hero-waitlist`,
-  `founding-waitlist`, `final-waitlist`. The `utm_*` columns come from the link they arrived on, so tag ad and email links
+  (these people were told we'll email them a secure link to pay their first month). **Waitlist links** (removed Dec 19, 2026; only older
+  rows have them): `hero-waitlist`, `founding-waitlist`, `final-waitlist`. The `utm_*` columns come from the link they arrived on, so tag ad and email links
   like `https://togethermore.ai/?utm_source=facebook&utm_campaign=founding`.
 - Spam protection: a hidden honeypot field (bots that fill it are told "success" and nothing is saved), and at most 10 signups
   per IP address every 10 minutes.
@@ -143,12 +143,10 @@ Without a database the count is `null` and both stay hidden.
 
 ## Prices
 
-The founding offer is plain text in `public/index.html`. Today it says: ~~$1,999/mo~~ **$599/mo for your first 12 months + 3
-months free**, "You save $22,797 over your first 15 months", and in full:
+The founding offer is plain text in `public/index.html`. Today it says: ~~$1,999/mo~~ **$599/mo for your first 12 months + 90
+days free**, "You save $22,797 over your first 15 months", and in full:
 
-> Founding member price: $599 a month for your first 12 months, plus 3 months free. Then it's $1,999 a month. You pay your
-> first month ($599) when you join, and your membership starts that day. Your 3 free months come next, so your next payment
-> is 4 months later. Cancel any time.
+> Founding member beta: 90 days of free access, then $599 a month for 12 months. After that it's $1,999 a month. You pay your first month ($599) when you join, and your membership starts that day. That month is added on after your 90 free days, so your next payment is 90 days plus one month after you join. Cancel any time.
 
 To change a price, search `index.html` for `$599`, `$1,999` and `22,797` (the hero, the sticky mobile button, the Founding
 1,000 card, the offer in the form's thank-you screen and the FAQ). The strikethrough is only honest if
