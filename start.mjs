@@ -1,10 +1,10 @@
 // Marketing site server (Express). The landing page is static (public/, served with the settings in public/serve.json).
-// Since Dec 19, 2026 the page is a copy of the original www.togethermore.ai site: its waitlist form posts straight to the old
-// waitlist API and it has no chat, so the public routes below are unused for now. They're kept so the page can use them again:
+// The page (a copy of the togethermore.ai root page) uses the waitlist routes; it has no chat buttons, so the chat routes are
+// unused for now (kept, and /admin still shows earlier chats):
 //   POST /api/waitlist        waitlist signups: saved to Postgres, also forwarded to the old waitlist API (server/waitlist.mjs)
-//   GET  /api/waitlist/count  the signup count
+//   GET  /api/waitlist/count  the live signup count for "Join N families" and the founding counter
 //   /api/chat...              "Request more info" live chat: AI first, the team can take over (server/chat.mjs)
-//   /admin                    the chat inbox, behind ADMIN_PASSWORD (server/admin.html); still has the chats from before
+//   /admin                    the chat inbox, behind ADMIN_PASSWORD (server/admin.html)
 // It exits cleanly on SIGTERM so Railway doesn't mark the old deployment "crashed" on redeploy.
 import fs from "node:fs";
 import express from "express";
