@@ -38,8 +38,9 @@ build step. Signups need a Postgres database: see [Waitlist database](#waitlist-
 
 From then on, every push to that branch redeploys.
 
-The site's variables are `DATABASE_URL` (`${{Postgres.DATABASE_URL}}`, the same database as the demo) and, optionally,
-`WAITLIST_FORWARD_URL`. Any `CLERK_*`, `ADMIN_EMAILS`, `APP_URL` or `EPD_*` variables left on the site service from the old
+The site's variables are `DATABASE_URL` (`${{Postgres.DATABASE_URL}}`, the same database as the demo), and for the
+"Request more info" chat `ANTHROPIC_API_KEY` (the AI assistant) and `ADMIN_PASSWORD` (the chat inbox at `/admin`); see
+[Live chat](#live-chat-request-more-info). Optional: `WAITLIST_FORWARD_URL`, `CHAT_MODEL`. Any `CLERK_*`, `ADMIN_EMAILS`, `APP_URL` or `EPD_*` variables left on the site service from the old
 paid beta aren't used any more and can be deleted (the demo service still needs its own Clerk and admin variables).
 
 ## Files
@@ -101,21 +102,38 @@ SELECT created_at, name, email, source FROM waitlist WHERE source NOT LIKE '%-wa
 SELECT coalesce(utm_source, 'direct') AS channel, count(*) FROM waitlist GROUP BY 1 ORDER BY 2 DESC;
 ```
 
-### Questions ("Request more info")
+### Live chat ("Request more info")
 
-The "Request more info" buttons (hero, Founding 1,000 card, under the FAQ, final section) open a short form: what the
-question is about (`offer`, `pricing`, `product` or `other`), the question, name and email. `POST /api/questions`
-(`server/questions.mjs`) saves it to the `questions` table, which is created automatically. **Nothing is emailed**, so check
-the table and reply from hello@togethermore.ai. `source` is the button (`hero-question`, `founding-question`,
-`faq-question`, `final-question`). A link to `https://togethermore.ai/#ask` opens the form. Without a database, the form
-asks visitors to email hello@togethermore.ai instead.
+The "Request more info" buttons (hero, Founding 1,000 card, under the FAQ, final section) open a chat. The visitor picks
+what it's about (`offer`, `pricing`, `product` or `other`), types their question, name and email, and the chat opens.
+
+- **The AI assistant answers first** (`server/chat-ai.mjs`, Claude through the Anthropic SDK, model `claude-opus-5-5` at low
+  effort unless `CHAT_MODEL` says otherwise). It answers only from the facts written into that file (the offer, pricing, how
+  it works, the FAQ) and follows the public wording rules. **Update its facts when the page changes.** When it can't answer
+  (or the visitor asks for a person), it says the team will follow up and the chat is flagged **Needs a person**.
+- **The inbox is `/admin`** (any username, the password in `ADMIN_PASSWORD`; without that variable `/admin` is closed). It
+  lists every chat, newest first, with filters for *Needs a person* and *Taken over*, and refreshes by itself; the tab title
+  shows how many need you. Open a chat to read it. **Sending a reply takes the chat over**: the AI stops answering and the
+  visitor sees "A person from the TogetherMore team joined the chat." **Hand back to AI** lets the AI answer again. **Mark
+  handled** clears the flag. It works on a phone too.
+- **Every chat is saved**: `chats` (name, email, topic, button, UTM tags, mode `ai`/`human`, `needs_human`) and
+  `chat_messages` (every message, with role `visitor`, `ai`, `agent` for the team, or `system` for notices). Both tables are
+  created automatically.
+- Without `ANTHROPIC_API_KEY` the chat still works: the visitor is told the team will reply, and every chat is flagged for a
+  person. Without a database it asks visitors to email hello@togethermore.ai.
+- The visitor's browser keeps the chat, so they can close it, keep browsing (a "Your chat" button appears) or come back
+  later and see replies. A link to `https://togethermore.ai/#chat` opens it.
+- Limits: 2,000 characters a message and 40 visitor messages a chat (then the team takes it from there), plus per-address
+  rate limits.
 
 ```sql
--- questions still waiting for a reply
-SELECT id, created_at, name, email, topic, message FROM questions WHERE answered_at IS NULL ORDER BY created_at;
--- after you reply
-UPDATE questions SET answered_at = now() WHERE id = 123;
+-- chats waiting for a person
+SELECT id, created_at, name, email, topic FROM chats WHERE needs_human ORDER BY updated_at DESC;
+-- one whole conversation
+SELECT created_at, role, body FROM chat_messages WHERE chat_id = 123 ORDER BY id;
 ```
+
+A `questions` table may also exist, from the short-lived question form of Dec 19, 2026. Nothing uses it now.
 
 ### The old waitlist API
 

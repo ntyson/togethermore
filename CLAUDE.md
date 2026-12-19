@@ -25,7 +25,8 @@ The site deploys from the **`main`** branch of GitHub `ntyson/togethermore` to t
 through its GitHub integration. There is no Railway CLI or token in our dev sessions, so deploys only happen by pushing to `main`.
 
 - The site is the Railway service for the repo root ("front", at front.entersky.org). Check its custom domain in Railway →
-  Settings → Networking. The site has **no payments, sign-in or admin** (removed Dec 17, 2026, user: "strip the EPD, any
+  Settings → Networking. The site has **no payments or sign-in**; its only admin page is the password-protected chat inbox at `/admin` (added
+  Dec 19, 2026). Payments, Clerk and the old admin were removed Dec 17, 2026 (user: "strip the EPD, any
   clerk, etc. This should just be a static landing page"). The old Easy Pay Direct checkout, Clerk accounts, `/welcome` and
   `/admin` are in git history (last in commit 61022ac).
 
@@ -33,14 +34,16 @@ through its GitHub integration. There is no Railway CLI or token in our dev sess
 
 ```
 /                         marketing site (see README.md)
-├── package.json          dependencies (express, serve-handler, pg); no build step
-├── start.mjs             site server (Express): POST /api/waitlist, GET /api/waitlist/count, POST /api/questions,
+├── package.json          dependencies (express, serve-handler, pg, @anthropic-ai/sdk); no build step
+├── start.mjs             site server (Express): /api/waitlist, /api/waitlist/count, /api/chat..., the /admin chat inbox,
 │                         then static files from public/
 ├── railway.json          start command + health check "/"
 ├── server/
-│   ├── db.mjs            Postgres pool (same DATABASE_URL as the demo); the site's tables are `waitlist` and `questions`
+│   ├── db.mjs            Postgres pool (same DATABASE_URL as the demo); the site's tables: `waitlist`, `chats`, `chat_messages`
 │   ├── waitlist.mjs      checks signups, saves them to `waitlist`, forwards to the old waitlist API; live signup count
-│   └── questions.mjs     "Request more info" form: saves questions to `questions` (nothing is emailed)
+│   ├── chat.mjs          "Request more info" live chat: visitor API, /admin API (ADMIN_PASSWORD), saves every message
+│   ├── chat-ai.mjs       the AI assistant: its facts and wording rules (keep in step with index.html) and the Claude call
+│   └── admin.html        the chat inbox page (served only behind the password)
 ├── public/
 │   ├── index.html        landing page: hero (tagline + live signup count), the problem (sourced figures), the answer,
 │   │                     how it works, trust, Founding 1,000, FAQ, CTA. Prices are written into this file
@@ -50,7 +53,7 @@ through its GitHub integration. There is no Railway CLI or token in our dev sess
 │   │                     (showCountFrom, countBaseline), share text
 │   ├── js/main.js        nav, reveals, live count from /api/waitlist/count, modal helper, share links, analytics events
 │   ├── js/waitlist.js    two-step form (who it's for, then you) → POST /api/waitlist; founding or waitlist wording by button
-│   ├── js/questions.js   "Request more info" form (topic, question, name, email) → POST /api/questions
+│   ├── js/chat.js        "Request more info": start form (topic, question, name, email), then the chat window
 │   └── images/, videos/, serve.json (no directory listings, headers)
 ```
 
@@ -58,10 +61,10 @@ through its GitHub integration. There is no Railway CLI or token in our dev sess
 
 | Service | Variables |
 | --- | --- |
-| Site (`/`) | `DATABASE_URL=${{Postgres.DATABASE_URL}}` (the same database as the demo) (optional: `WAITLIST_FORWARD_URL`, `off` to stop forwarding to the old waitlist API). Leftover `CLERK_*`, `ADMIN_EMAILS`, `APP_URL` and `EPD_*` variables on the site service are unused and can be deleted |
+| Site (`/`) | `DATABASE_URL=${{Postgres.DATABASE_URL}}` (the same database as the demo), `ANTHROPIC_API_KEY` (the chat's AI assistant), `ADMIN_PASSWORD` (the `/admin` chat inbox) (optional: `CHAT_MODEL`, `WAITLIST_FORWARD_URL`, `off` to stop forwarding to the old waitlist API). Leftover `CLERK_*`, `ADMIN_EMAILS`, `APP_URL` and `EPD_*` variables on the site service are unused and can be deleted |
 
 **Data lives in Postgres** (one Postgres service in the Railway project, shared with the demo: the site writes only the
-`waitlist` and `questions` tables; the old paid beta's `beta_members` table and `settings` key `site` are left in place, unused; all other
+`waitlist`, `chats` and `chat_messages` tables (and a `questions` table from Dec 19 may exist, unused); the old paid beta's `beta_members` table and `settings` key `site` are left in place, unused; all other
 tables belong to the demo, don't touch them from here). The site is started directly with `node start.mjs`, not `npm start`,
 and exits with code 0 on `SIGTERM`. Railway sends that when it stops the old container on each deploy. Through npm, that
 showed up as a "Deployment crashed" every time.
@@ -70,7 +73,8 @@ showed up as a "Deployment crashed" every time.
 
 | Service | Used for | Docs |
 | --- | --- | --- |
-| Postgres (Railway) | Site sign-ups (`waitlist`) and "Request more info" questions (`questions`) | See README.md → Waitlist database |
+| Postgres (Railway) | Site sign-ups (`waitlist`) and "Request more info" chats (`chats`, `chat_messages`) | See README.md → Waitlist database |
+| Claude API (Anthropic) | The chat's AI assistant (`server/chat-ai.mjs`) | `ANTHROPIC_API_KEY`; see README.md → Live chat |
 | Old waitlist API | Every sign-up is also forwarded to it, server-side | `POST https://api.iankoncevich.com/api/waitlist/submit-lead.php` (see README.md) |
 
 ## Working rules
@@ -111,10 +115,14 @@ showed up as a "Deployment crashed" every time.
   links**. Older signups with `source` ending `-waitlist` came from the free waitlist links, now removed. Open question for
   the user: is the regular price $999 (what they first said) or $1,999 (what /admin had)? The 12 months at $599 are read as
   12 paid months, including the prepaid first month (15 months with the 90 free days).
-- **"Request more info" buttons** (user, Dec 19: for questions about the offering, pricing or product) sit under the main
-  button in the hero, the Founding 1,000 card and the final section, and under the FAQ. Questions are saved to the
-  `questions` table only: **nothing emails the user**, so they read the table (README.md → Questions). Adding an email
-  notification would need an email service and its key as a Railway variable.
+- **"Request more info" opens a live chat** (user, Dec 19: "It should go to live chat and also save the chat dialogue";
+  "AI first, you can take over"; name and email first). Buttons sit under the main button in the hero, the Founding 1,000
+  card and the final section, and under the FAQ. The AI assistant (`server/chat-ai.mjs`) answers from facts written into
+  that file: **update them whenever the offer or the page changes**, and keep them within the public wording rules. The
+  team reads and takes over chats at `/admin` (README.md → Live chat). Every message is saved in `chats` / `chat_messages`.
+  Nothing emails the team about new chats yet: they watch `/admin` (its tab title counts chats that need a person).
+  Needs `ANTHROPIC_API_KEY` and `ADMIN_PASSWORD` on the site service; until the user adds them, chats are saved and only
+  people can answer, and `/admin` is closed.
 - Gradient text (`background-clip: text`) only paints inside its box: italic accents need the padding + negative margin in
   `h1 em, h2 em`, or their tails and slant get clipped.
 - **Signups are saved to Postgres when the site service has `DATABASE_URL`** (README.md → Waitlist database). Without it,

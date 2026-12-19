@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Chats · TogetherMore</title>
+  <style>
+    :root { --ink: #1c1724; --muted: #6b6475; --line: #e6e1ea; --bg: #f7f4f1; --brand: #6b2a86; --blue: #2253a2; --warn: #b5441b; }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body { font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: var(--bg); }
+    button { font: inherit; cursor: pointer; }
+    .app { display: grid; grid-template-columns: 340px 1fr; height: 100vh; height: 100dvh; }
+    .list { border-right: 1px solid var(--line); background: #fff; overflow: auto; }
+    .list header { position: sticky; top: 0; background: #fff; padding: 16px 18px 12px; border-bottom: 1px solid var(--line); z-index: 1; }
+    .list h1 { font-size: 18px; margin: 0; }
+    .list header p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+    .filters { display: flex; gap: 6px; margin-top: 10px; }
+    .filters button { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 4px 12px; font-size: 13px; }
+    .filters button.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+    .item { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); background: none; padding: 12px 18px; }
+    .item:hover { background: #faf8fb; }
+    .item.active { background: #f1eaf5; }
+    .item__top { display: flex; justify-content: space-between; gap: 8px; }
+    .item__name { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .item__time { color: var(--muted); font-size: 12px; white-space: nowrap; }
+    .item__body { color: var(--muted); font-size: 13px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .tags { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+    .tag { font-size: 11px; font-weight: 650; border-radius: 999px; padding: 1px 8px; background: #eee9f1; color: var(--muted); }
+    .tag--need { background: #fde8de; color: var(--warn); }
+    .tag--human { background: #dfe9fb; color: var(--blue); }
+    .tag--unread { background: var(--brand); color: #fff; }
+    .empty { padding: 40px 24px; color: var(--muted); text-align: center; }
+    .chat { display: grid; grid-template-rows: auto 1fr auto; min-height: 0; }
+    .chat__head { background: #fff; border-bottom: 1px solid var(--line); padding: 14px 20px; display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; }
+    .chat__who h2 { font-size: 17px; margin: 0; }
+    .chat__who p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+    .chat__who a { color: var(--blue); }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    .btn { border: 1px solid var(--line); background: #fff; border-radius: 10px; padding: 7px 12px; font-weight: 600; }
+    .btn--primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+    .back { display: none; }
+    .msgs { overflow: auto; padding: 20px; display: flex; flex-direction: column; gap: 10px; }
+    .msg { max-width: min(640px, 82%); padding: 10px 14px; border-radius: 14px; white-space: pre-wrap; word-wrap: break-word; }
+    .msg small { display: block; font-size: 11px; color: var(--muted); margin-bottom: 3px; font-weight: 600; }
+    .msg--visitor { align-self: flex-start; background: #fff; border: 1px solid var(--line); }
+    .msg--ai { align-self: flex-end; background: #efe9f3; }
+    .msg--agent { align-self: flex-end; background: #dde8fb; }
+    .msg--system { align-self: center; background: none; color: var(--muted); font-size: 13px; text-align: center; padding: 2px 8px; }
+    .typing { align-self: flex-end; color: var(--muted); font-size: 13px; }
+    .reply { background: #fff; border-top: 1px solid var(--line); padding: 12px 16px; display: grid; gap: 8px; }
+    .reply textarea { width: 100%; font: inherit; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; resize: vertical; min-height: 64px; }
+    .reply__row { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+    .reply__note { color: var(--muted); font-size: 12px; }
+    .placeholder { display: grid; place-items: center; color: var(--muted); height: 100%; }
+    .banner { background: #fff6e5; color: #7a5300; font-size: 13px; padding: 8px 18px; border-bottom: 1px solid var(--line); }
+    @media (max-width: 760px) {
+      .app { grid-template-columns: 1fr; }
+      .app.has-chat .list { display: none; }
+      .app:not(.has-chat) .chat { display: none; }
+      .back { display: inline-block; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app" id="app">
+    <aside class="list">
+      <header>
+        <h1>Chats</h1>
+        <p id="status">Loading…</p>
+        <div class="filters">
+          <button type="button" data-filter="all" class="on">All</button>
+          <button type="button" data-filter="need">Needs a person</button>
+          <button type="button" data-filter="human">Taken over</button>
+        </div>
+      </header>
+      <div id="banner"></div>
+      <div id="items"></div>
+    </aside>
+    <section class="chat" id="chat">
+      <div class="placeholder">Choose a chat.</div>
+    </section>
+  </div>
+
+  <script>
+  (function () {
+    "use strict";
+    var TOPICS = { offer: "The offer", pricing: "Pricing", product: "The product", other: "Something else" };
+    var ROLES = { visitor: "Visitor", ai: "AI assistant", agent: "You (TogetherMore team)", system: "" };
+    var chats = [], filter = "all", current = null, lastId = 0, chatTimer = null;
+    var app = document.getElementById("app"), itemsEl = document.getElementById("items"), chatEl = document.getElementById("chat");
+
+    function api(path, opts) {
+      return fetch("/admin/api/" + path, Object.assign({ headers: { "Content-Type": "application/json" }, credentials: "same-origin" }, opts || {}))
+        .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || "HTTP " + r.status); return j; }); });
+    }
+    function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+    function when(t) {
+      var d = new Date(t), now = new Date();
+      return d.toDateString() === now.toDateString() ? d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+        : d.toLocaleDateString([], { month: "short", day: "numeric" }) + " " + d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    }
+
+    /* ---------- List ---------- */
+    function loadList() {
+      return api("chats").then(function (d) {
+        chats = d.chats;
+        var need = chats.filter(function (c) { return c.needs_human; }).length;
+        var unread = chats.reduce(function (n, c) { return n + (current && String(c.id) === String(current.id) ? 0 : c.unread); }, 0);
+        document.getElementById("status").textContent = chats.length + " chats · " + need + " need a person";
+        document.getElementById("banner").innerHTML = d.aiEnabled ? "" :
+          '<div class="banner">The AI assistant is off (no ANTHROPIC_API_KEY), so every chat waits for a person.</div>';
+        document.title = (unread || need ? "(" + (unread || need) + ") " : "") + "Chats · TogetherMore";
+        renderList();
+      }).catch(function (e) { document.getElementById("status").textContent = "Couldn't load chats: " + e.message; });
+    }
+    function renderList() {
+      itemsEl.textContent = "";
+      var shown = chats.filter(function (c) { return filter === "all" || (filter === "need" ? c.needs_human : c.mode === "human"); });
+      if (!shown.length) { itemsEl.appendChild(el("div", "empty", "No chats here yet.")); return; }
+      shown.forEach(function (c) {
+        var b = el("button", "item" + (current && String(current.id) === String(c.id) ? " active" : ""));
+        b.type = "button";
+        var top = el("div", "item__top");
+        top.appendChild(el("span", "item__name", c.name));
+        top.appendChild(el("span", "item__time", when(c.last_at)));
+        b.appendChild(top);
+        b.appendChild(el("div", "item__body", (ROLES[c.last_role] && c.last_role !== "visitor" ? ROLES[c.last_role] + ": " : "") + c.last_body));
+        var tags = el("div", "tags");
+        tags.appendChild(el("span", "tag", TOPICS[c.topic] || c.topic));
+        if (c.needs_human) tags.appendChild(el("span", "tag tag--need", "Needs a person"));
+        if (c.mode === "human") tags.appendChild(el("span", "tag tag--human", "Taken over"));
+        if (c.unread && !(current && String(current.id) === String(c.id))) tags.appendChild(el("span", "tag tag--unread", c.unread + " new"));
+        b.appendChild(tags);
+        b.addEventListener("click", function () { openChat(c.id); });
+        itemsEl.appendChild(b);
+      });
+    }
+    document.querySelectorAll("[data-filter]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        filter = b.getAttribute("data-filter");
+        document.querySelectorAll("[data-filter]").forEach(function (x) { x.classList.toggle("on", x === b); });
+        renderList();
+      });
+    });
+
+    /* ---------- One chat ---------- */
+    function openChat(id) {
+      clearTimeout(chatTimer);
+      lastId = 0;
+      current = { id: id };
+      app.classList.add("has-chat");
+      chatEl.textContent = "";
+      var head = el("div", "chat__head"), who = el("div", "chat__who");
+      var back = el("button", "btn back", "← Chats"); back.type = "button";
+      back.addEventListener("click", function () { clearTimeout(chatTimer); current = null; app.classList.remove("has-chat"); renderList(); });
+      head.appendChild(back);
+      head.appendChild(who);
+      var actions = el("div", "actions");
+      head.appendChild(actions);
+      var msgs = el("div", "msgs");
+      var reply = el("form", "reply");
+      var ta = el("textarea"); ta.placeholder = "Reply as the TogetherMore team…"; ta.maxLength = 2000;
+      var row = el("div", "reply__row");
+      var note = el("span", "reply__note", "Sending a reply takes the chat over: the AI stops answering until you hand it back.");
+      var send = el("button", "btn btn--primary", "Send"); send.type = "submit";
+      row.appendChild(note); row.appendChild(send);
+      reply.appendChild(ta); reply.appendChild(row);
+      chatEl.appendChild(head); chatEl.appendChild(msgs); chatEl.appendChild(reply);
+      current.els = { who: who, actions: actions, msgs: msgs, ta: ta, note: note };
+
+      reply.addEventListener("submit", function (e) {
+        e.preventDefault();
+        var text = ta.value.trim();
+        if (!text) return;
+        send.disabled = true;
+        api("chats/" + id + "/messages", { method: "POST", body: JSON.stringify({ body: text }) })
+          .then(function () { ta.value = ""; return poll(); })
+          .catch(function (err) { alert("Couldn't send: " + err.message); })
+          .then(function () { send.disabled = false; ta.focus(); });
+      });
+      ta.addEventListener("keydown", function (e) { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) reply.requestSubmit(); });
+      poll();
+    }
+
+    function renderHead(c) {
+      var els = current.els;
+      els.who.textContent = "";
+      els.who.appendChild(el("h2", null, c.name));
+      var p = el("p");
+      var a = el("a", null, c.email); a.href = "mailto:" + c.email;
+      p.appendChild(a);
+      p.appendChild(document.createTextNode(" · " + (TOPICS[c.topic] || c.topic) + " · started " + when(c.created_at) + (c.source ? " · " + c.source : "")));
+      els.who.appendChild(p);
+      els.actions.textContent = "";
+      var mode = el("button", "btn", c.mode === "human" ? "Hand back to AI" : "Take over"); mode.type = "button";
+      mode.addEventListener("click", function () {
+        api("chats/" + c.id + "/mode", { method: "POST", body: JSON.stringify({ mode: c.mode === "human" ? "ai" : "human" }) }).then(poll).then(loadList);
+      });
+      var handled = el("button", "btn", c.needs_human ? "Mark handled" : "Flag for a person"); handled.type = "button";
+      handled.addEventListener("click", function () {
+        api("chats/" + c.id + "/handled", { method: "POST", body: JSON.stringify({ handled: c.needs_human }) }).then(poll).then(loadList);
+      });
+      els.actions.appendChild(mode); els.actions.appendChild(handled);
+      els.note.textContent = c.mode === "human"
+        ? "You've taken this chat over. The AI won't answer until you hand it back."
+        : "Sending a reply takes the chat over: the AI stops answering until you hand it back.";
+    }
+
+    function poll() {
+      if (!current) return Promise.resolve();
+      var id = current.id;
+      clearTimeout(chatTimer);
+      return api("chats/" + id + "?after=" + lastId).then(function (d) {
+        if (!current || current.id !== id) return;
+        renderHead(d.chat);
+        var msgs = current.els.msgs;
+        var nearBottom = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 80 || lastId === 0;
+        var typing = msgs.querySelector(".typing"); if (typing) typing.remove();
+        d.messages.forEach(function (m) {
+          var b = el("div", "msg msg--" + m.role);
+          if (m.role !== "system") b.appendChild(el("small", null, (ROLES[m.role] || m.role) + " · " + when(m.created_at)));
+          b.appendChild(document.createTextNode(m.body));
+          msgs.appendChild(b);
+          lastId = Math.max(lastId, Number(m.id));
+        });
+        if (d.typing) msgs.appendChild(el("div", "typing", "The AI is writing…"));
+        if (nearBottom) msgs.scrollTop = msgs.scrollHeight;
+      }).catch(function () {}).then(function () {
+        if (current && current.id === id) chatTimer = setTimeout(poll, 3000);
+      });
+    }
+
+    loadList();
+    setInterval(loadList, 6000);
+  })();
+  </script>
+</body>
+</html>
