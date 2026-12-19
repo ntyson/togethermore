@@ -1,7 +1,8 @@
-// Marketing site server (Express). The landing page is static (public/, served with the settings in public/serve.json);
-// the only thing a static page can't do on its own is keep signups, so the server adds:
+// Marketing site server (Express). The landing page is static (public/, served with the settings in public/serve.json).
+// The current page (a copy of the original www.togethermore.ai site) sends its waitlist form straight to the old waitlist
+// API, so these two routes are unused for now; they're kept so the form can save to Postgres again later:
 //   POST /api/waitlist        waitlist signups: saved to Postgres, also forwarded to the old waitlist API (server/waitlist.mjs)
-//   GET  /api/waitlist/count  the live signup count for "Join N families" and the founding counter
+//   GET  /api/waitlist/count  the signup count
 // It exits cleanly on SIGTERM so Railway doesn't mark the old deployment "crashed" on redeploy.
 import fs from "node:fs";
 import express from "express";

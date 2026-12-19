@@ -9,7 +9,7 @@
   ],
   "headers": [
     {
-      "source": "**/*.@(webp|png|svg|mp4)",
+      "source": "**/*.@(webp|png|svg|mp4|gif)",
       "headers": [
         {
           "key": "Cache-Control",

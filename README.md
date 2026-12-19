@@ -3,17 +3,14 @@
 > **New here (or a new Claude chat)?** Start with [`CLAUDE.md`](CLAUDE.md). It covers what TogetherMore is, both apps in this
 > repo (this marketing site and the clone demo in [`app/`](app/README.md)), the folder layout, and how Railway deploys them.
 
-The marketing and waitlist site for [togethermore.ai](https://togethermore.ai). It's built to bring in the **founding 1,000 families**.
+The marketing and waitlist site for [togethermore.ai](https://togethermore.ai).
 
-The landing page is plain static HTML/CSS/JS in `public/`, with no build step. A small Express server (`start.mjs`) serves
-it and adds the two things a static page can't do on its own:
+**`public/` is a copy of the original site at www.togethermore.ai**, taken on Dec 19, 2026 and kept exactly as it was there
+(text, design, code, images and videos). The only change: Cloudflare had hidden the contact email addresses behind its
+"email protection" script, which only works on Cloudflare, so they're plain `mailto:` links again. The founding-member
+landing page this repo had before is in git history (last in commit `8c47f7b`).
 
-- `POST /api/waitlist`: signups are saved to Postgres and passed on to the old waitlist API.
-- `GET /api/waitlist/count`: the live signup count ("Join N families", the founding counter).
-
-There are no payments, accounts or admin pages on the site. (They were removed in Dec 2026: the site used to take the
-founding member's first payment with Easy Pay Direct, with Clerk sign-in and a `/admin`. It's all in git history.) The demo
-app in `app/` still has its own Clerk sign-in.
+The page is plain static HTML/CSS/JS with no build step. A small Express server (`start.mjs`) serves it.
 
 ## Run locally
 
@@ -22,14 +19,12 @@ npm install
 npm start
 ```
 
-Then open http://localhost:3000. To save signups locally, start it with `DATABASE_URL=postgresql://…` pointing at any
-Postgres database; the table is created on first start. Without it the page still works, the count stays hidden and signups
-only go to the old waitlist API (set `WAITLIST_FORWARD_URL=off` to stop that while testing).
+Then open http://localhost:3000. The scroll animations need GSAP, which the page loads from `cdn.jsdelivr.net`.
 
 ## Deploy on Railway
 
 `railway.json` starts `node start.mjs` on Railway's `$PORT`, with a health check on `/` and restart on failure. There's no
-build step. Signups need a Postgres database: see [Waitlist database](#waitlist-database).
+build step.
 
 1. In Railway, click **New Project → Deploy from GitHub repo** and pick `ntyson/togethermore`.
 2. In the service's **Settings → Source**, set the branch to deploy from (`main`).
@@ -38,142 +33,55 @@ build step. Signups need a Postgres database: see [Waitlist database](#waitlist-
 
 From then on, every push to that branch redeploys.
 
-The site's variables are `DATABASE_URL` (`${{Postgres.DATABASE_URL}}`, the same database as the demo) and, optionally,
-`WAITLIST_FORWARD_URL`. Any `CLERK_*`, `ADMIN_EMAILS`, `APP_URL` or `EPD_*` variables left on the site service from the old
-paid beta aren't used any more and can be deleted (the demo service still needs its own Clerk and admin variables).
-
 ## Files
 
 | Path | What it is |
 | --- | --- |
-| `public/index.html` | The landing page: hero ("Be there for them / Even when you can't" + live signup count), the problem (with sourced figures), the answer (comfort, a more active mind, real-time connection), how it works, trust, Founding 1,000, FAQ (with FAQPage structured data), final call to action. Every button leads with the founding-member offer (regular price struck through, founding price), with "or join the waitlist" under it. **Prices are written in this file** (see [Prices](#prices)) |
-| `public/terms.html`, `public/privacy.html` | Legal pages (text copied word for word from the current site) |
-| `public/css/styles.css` | All styles |
-| `public/js/config.js` | **Settings you can edit**: where the form posts, the founding counter, when the live count shows, share text and email subject |
-| `public/js/main.js` | Nav, scroll reveals, the live count from `/api/waitlist/count`, modal helper, share links (WhatsApp, text, email, copy), analytics hook |
-| `public/js/waitlist.js` | The two-step form (who it's for, then you), with founding-member or waitlist wording depending on the button that opened it |
-| `public/images/`, `public/videos/` | Brand assets (videos re-encoded to MP4 for faster loading) |
-| `public/serve.json` | Page addresses, no directory listings, caching and security headers |
-| `start.mjs` | The server: `/api/waitlist` and `/api/waitlist/count`, then static files from `public/` |
-| `server/db.mjs` | Postgres connection (shared with the demo) and the `waitlist` table |
-| `server/waitlist.mjs` | Checks each signup and saves it to Postgres; also passes it on to the old waitlist API; the signup count |
+| `public/index.html` | The landing page: hero ("Be there for them / Even when you can't") with a demo video and three stats, features, how onboarding works, footer; a demo video popup and the waitlist popup |
+| `public/terms.html`, `public/privacy.html` | Legal pages |
+| `public/scss/main.css` | All styles (compiled CSS; the folder name comes from the original site) |
+| `public/js/main.js` | Hero video (preview loop, full-screen play), the features list, the demo popup |
+| `public/js/animations.js` | Scroll and load animations with GSAP + ScrollTrigger (loaded from `cdn.jsdelivr.net`) |
+| `public/waitlist/waitlist.js` | The waitlist popup: checks the form and sends it to the old waitlist API |
+| `public/images/`, `public/videos/` | Images, the demo video (`hero-demo.mp4`, 16.6 MB) and two GIF loops |
+| `public/site.webmanifest` | App name and icons |
+| `public/serve.json` | Ours, not from the original: no directory listings, caching and security headers |
+| `start.mjs` | The server: static files from `public/`, plus `/api/waitlist` and `/api/waitlist/count` (not used by this page, see below) |
+| `server/db.mjs`, `server/waitlist.mjs` | Postgres and the waitlist endpoint behind `/api/waitlist` |
 | `package.json`, `railway.json` | Dependencies (express, pg, serve-handler) and Railway deploy config |
 
-## Waitlist database
+## The waitlist form
 
-The form has two steps (who it's for, then you) and sends **one** request at the end, to this site's own `POST /api/waitlist`:
+The popup asks for your name and email, the care receiver's name and age, and their dementia level (early, middle or
+severe). The browser sends it **straight to the old waitlist API**, as the original site always did:
 
-```json
-{ "name": "", "email": "", "careName": "", "careAge": "82", "help": "a-little|some|a-lot", "website": "", "openedAt": 0,
-  "source": "hero", "attribution": { "utm_source": "", "utm_campaign": "", "referrer": "", "landingPage": "/?utm_source=…" } }
+```
+POST https://api.iankoncevich.com/api/waitlist/submit-lead.php
+{ "name": "", "email": "", "careName": "", "careAge": "84", "dementia": "early|middle|severe", "website": "", "openedAt": 0 }
 ```
 
-`server/waitlist.mjs` checks it with the same rules as the form, then saves it to the **`waitlist` table** in Postgres. The
-answer is `{ "success": true, "id": "12" }`, or `{ "success": false, "error": "…", "fields": { "email": "…" } }` (shown next to each field).
+(`website` is a hidden honeypot for bots.) The address is the form's `data-waitlist-endpoint` attribute in `index.html`.
+After a signup, the browser remembers the email and shows "You already submitted this form" the next time the form opens.
 
-- **One row per email** (any letter case). If someone signs up again, their row is updated and `submissions` goes up by one.
-  Where they first came from (`source`, `utm_*`, `referrer`, `landing_page`) is kept from their first signup.
-- `help` is the answer to "How much help do they need day to day?": `a-little`, `some` or `a-lot`.
-- `source` is the button that opened the form. **Founding-member buttons**: `hero`, `nav`, `founding`, `final`, `sticky`
-  (these people were told we'll email them a secure link to pay their first month). **Waitlist links**: `hero-waitlist`,
-  `founding-waitlist`, `final-waitlist`. The `utm_*` columns come from the link they arrived on, so tag ad and email links
-  like `https://togethermore.ai/?utm_source=facebook&utm_campaign=founding`.
-- Spam protection: a hidden honeypot field (bots that fill it are told "success" and nothing is saved), and at most 10 signups
-  per IP address every 10 minutes.
-- Logs never include names or emails, only row numbers.
+So **signups go only to the old waitlist API**, not to our Postgres database. The site's own `POST /api/waitlist` (saves to
+the `waitlist` table, then forwards to the same old API) and `GET /api/waitlist/count` are still in `start.mjs`, unused, so
+the form can be pointed at our database later. They expect a `help` field instead of `dementia`; see `server/waitlist.mjs`.
+Signups from Dec 16–19, made through the earlier founding-member page, are in the `waitlist` table (`SELECT * FROM waitlist
+ORDER BY created_at DESC;` in Railway's Postgres data view).
 
-### Set it up on Railway (once)
+The site's only Railway variable is `DATABASE_URL` (`${{Postgres.DATABASE_URL}}`), and nothing on the page needs it now.
+Leftover `CLERK_*`, `ADMIN_EMAILS`, `APP_URL` and `EPD_*` variables on the site service from the old paid beta aren't used
+and can be deleted (the demo service still needs its own Clerk and admin variables).
 
-1. In the **TogetherMore** project, click **Create → Database → PostgreSQL**.
-2. Open the site service, go to **Variables**, and add `DATABASE_URL` with the value `${{Postgres.DATABASE_URL}}` (a reference
-   to the new database; Railway suggests it when you start typing). Railway redeploys the site.
-3. The site's deploy logs should say `waitlist: saving signups to Postgres`. The table is created automatically.
+## Wording
 
-### See the signups
-
-Open the Postgres service in Railway and look at the `waitlist` table in its data view, or run SQL there:
-
-```sql
-SELECT count(*) FROM waitlist;
-SELECT created_at, name, email, care_name, care_age, help, source, utm_source FROM waitlist ORDER BY created_at DESC;
--- who came from a founding-member button (they're waiting for a payment link)
-SELECT created_at, name, email, source FROM waitlist WHERE source NOT LIKE '%-waitlist' ORDER BY created_at;
-SELECT coalesce(utm_source, 'direct') AS channel, count(*) FROM waitlist GROUP BY 1 ORDER BY 2 DESC;
-```
-
-### The old waitlist API
-
-Every signup is also passed on to the waitlist API the site used before
-(`https://api.iankoncevich.com/api/waitlist/submit-lead.php`), so whatever that system does keeps working. The server
-sends it in that API's format: `help` goes in its required `dementia` field (*A little* → `early`, *Some* → `middle`, *A lot* →
-`severe`). The browser never sees that field name. `forwarded_at` records when it was accepted.
-
-- With a database, the database is the record: if the old API refuses or is down, the signup still succeeds.
-- Without `DATABASE_URL` (or if the database is unreachable), the old API is the only copy, so its answer is what the visitor sees.
-- To stop forwarding, set `WAITLIST_FORWARD_URL=off` on the site service. To send to a different address, set it to that URL.
-
-## Wording rules
-
-- **Never mention dementia, memory loss or any health condition, and make no medical or health claims** (no "tracking",
-  "cognitive", "care team", "slows decline"). TogetherMore is sold as companionship so it isn't treated as a medical device.
-- The core message: it **comforts and engages the person you love so their mind stays active**, and keeps you **connected in
-  real time**. Everyday wellness language only: no "therapeutic", "treatment" or "monitoring" without legal sign-off.
-- **Social proof must be real.** The signup count comes from the database, statistics carry their source, and quotes must be
-  from real families who agreed to be quoted.
-- **Never position it as a replacement for family.** It's extra company between calls and visits.
-- Keep it simple: one idea per section, short sentences.
-
-`public/terms.html` and `public/privacy.html` still mention dementia. They're legal text, so they change only when new text comes
-from whoever writes your legal pages.
-
-## Social proof: the live signup count
-
-"Join N families already on the waitlist" (under the hero button) and the founding counter ("N of 1,000 spots claimed") show
-the **real number of rows in the `waitlist` table**, from `GET /api/waitlist/count` (cached for a minute). Set these in
-`public/js/config.js`:
-
-| Setting | What it does |
-| --- | --- |
-| `showCountFrom` | Both stay hidden until the count reaches this (now 200), because a tiny number can put people off |
-| `countBaseline` | Real signups collected before the database existed (e.g. on the old waitlist), added to the live count. Never a made-up number |
-| `foundingSpots` | The size of the founding group (1,000). Also written in the page text ("Only 1,000 founding spots") |
-| `spotsClaimed` | `"auto"` (the live count); a number shows that number, `null` hides the counter |
-
-Without a database the count is `null` and both stay hidden.
-
-## Prices
-
-The founding offer is plain text in `public/index.html`. Today it says: ~~$1,999/mo~~ **$499/mo for your first 12 months + 3
-months free**, "You save $23,997 over your first 15 months", and in full:
-
-> Founding member price: $499 a month for your first 12 months, plus 3 months free. Then it's $1,999 a month. You pay your
-> first month ($499) when you join, and your membership starts that day. Your 3 free months come next, so your next payment
-> is 4 months later. Cancel any time.
-
-To change a price, search `index.html` for `$499`, `$1,999` and `23,997` (the hero, the sticky mobile button, the Founding
-1,000 card, the offer in the form's thank-you screen and the FAQ). The strikethrough is only honest if
-the regular price is a real price you charge.
-
-There's no payment on the site. People who use a founding-member button are told "We'll email you a secure link to pay your
-first month", so **send that link yourself** to the founding signups (see the SQL above). "Over the next 30 days" (when
-families get into the beta) is also plain text in `index.html`: change it when the dates move.
+The page and its legal pages are the original text, including mentions of dementia and health claims ("captures cognitive
+trends, and shares them with your care team", "100% of patients have rapid decline without engagement", "track memory, and
+support cognitive health"). The user chose to restore it as is on Dec 19, after being told this wording can make TogetherMore
+look like a medical device. Don't reword it unless asked. (An earlier copy of the demo video was taken off our previous page
+because its burned-in captions made health claims.)
 
 ## Analytics
 
-The page fires these events:
-
-| Event | When |
-| --- | --- |
-| `waitlist_open` | The waitlist form opens |
-| `waitlist_step2` | Someone finishes step 1 (who it's for) and moves to step 2 |
-| `waitlist_submit` | A signup succeeds |
-| `waitlist_error` | The API rejects a signup |
-| `share_native`, `share_copy`, `share_whatsapp`, `share_sms`, `share_email` | Someone shares the site |
-
-`waitlist_*` events carry a `source` property naming the button that opened the form (the same values as the `source`
-column), so you can see which buttons convert. Every button has a `data-cta` attribute for this. `waitlist_open` and
-`waitlist_submit` also carry `intent` (`founding` or `waitlist`); `waitlist_step2` and `waitlist_submit` carry `help`
-(`a-little`, `some` or `a-lot`).
-Events go to `gtag`, `plausible` or `dataLayer`, whichever is on the page. Add your analytics snippet to `<head>` and the events
-start flowing. The privacy policy says the site uses no advertising or tracking cookies, so pick a cookieless tool (such as
-Plausible) or update the policy first.
+The page has no analytics of its own. On www.togethermore.ai, Cloudflare added its own Web Analytics script at the edge;
+that only happens on a domain proxied through Cloudflare.

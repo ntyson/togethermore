@@ -1,30 +1,55 @@
 <!DOCTYPE html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Privacy Policy — TogetherMore</title>
-  <link rel="canonical" href="https://togethermore.ai/privacy.html">
-  <meta name="theme-color" content="#0e0c14">
-  <link rel="icon" type="image/svg+xml" href="images/favicons/favicon.svg">
-  <link rel="apple-touch-icon" sizes="180x180" href="images/favicons/favicon-180x180.png">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Urbanist:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/styles.css?v=16">
-</head>
-<body>
-  <header class="nav is-scrolled">
-    <div class="nav__inner container">
-      <a class="nav__logo" href="index.html" aria-label="TogetherMore home"><img src="images/logo.svg" alt="TogetherMore" width="144" height="48"></a>
-      <div class="nav__actions">
-        <a class="btn btn--ghost btn--sm" href="mailto:hello@togethermore.ai">Contact</a>
-        <a class="btn btn--light btn--sm" href="index.html#waitlist">Claim your spot</a>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Privacy Policy — TogetherMore</title>
+    <meta
+      name="description"
+      content="How TogetherMore collects, uses, and protects your information."
+    />
+    <meta name="theme-color" content="#0a0a0a" />
+    <meta name="robots" content="index, follow" />
+    <link rel="canonical" href="https://togethermore.ai/privacy.html" />
+
+    <link rel="icon" type="image/svg+xml" href="images/favicons/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="16x16" href="images/favicons/favicon-16x16.png" />
+    <link rel="icon" type="image/png" sizes="32x32" href="images/favicons/favicon-32x32.png" />
+    <link rel="icon" type="image/png" sizes="48x48" href="images/favicons/favicon-48x48.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="images/favicons/favicon-180x180.png" />
+    <link rel="manifest" href="site.webmanifest" />
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Urbanist:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="scss/main.css?v=4" />
+  </head>
+  <body class="legal-body">
+    <header class="legal-nav">
+      <div class="section-inner legal-nav__inner">
+        <a class="hero-nav__brand" href="/" aria-label="TogetherMore home">
+          <img class="hero-nav__logo" src="images/logo.svg" alt="TogetherMore" />
+        </a>
+        <nav class="hero-nav__links" aria-label="Site links">
+          <a class="hero-nav__link" href="index.html">Home</a>
+          <a class="hero-nav__link" href="index.html#contact">Contact</a>
+        </nav>
+        <a class="hero-nav__cta hero-nav__cta--header" href="index.html#waitlist">
+          <span>Join Waitlist</span>
+          <span class="hero-nav__cta-icon" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <path d="M7 17L17 7M17 7H9M17 7V15" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </span>
+        </a>
       </div>
-    </div>
-  </header>
-  <main class="legal">
-      <article class="container legal__article">
+    </header>
+
+    <main class="legal">
+      <article class="section-inner legal__article">
         <header class="legal__header">
           <p class="legal__eyebrow">Legal</p>
           <h1 class="legal__title">Privacy Policy</h1>
@@ -181,16 +206,19 @@
         </section>
       </article>
     </main>
-  <footer class="footer">
-    <div class="container footer__inner">
-      <nav class="footer__links" aria-label="Footer">
-        <a href="index.html">Home</a>
-        <a href="mailto:hello@togethermore.ai">hello@togethermore.ai</a>
-        <a href="terms.html">Terms &amp; Conditions</a>
-        <a href="privacy.html">Privacy Policy</a>
-      </nav>
-      <p class="footer__legal">© 2026 TogetherMore. All rights reserved.</p>
-    </div>
-  </footer>
-</body>
+
+    <footer class="footer">
+      <div class="section-inner footer__inner">
+        <p class="footer__contact">
+          <a href="mailto:hello@togethermore.ai">hello@togethermore.ai</a>
+        </p>
+        <nav class="footer__legal" aria-label="Legal">
+          <a class="footer__legal-link" href="terms.html">Terms &amp; Conditions</a>
+          <span class="footer__legal-sep" aria-hidden="true">·</span>
+          <a class="footer__legal-link" href="privacy.html">Privacy Policy</a>
+        </nav>
+        <p class="footer__copy">© 2026 TogetherMore. All rights reserved.</p>
+      </div>
+    </footer>
+  </body>
 </html>

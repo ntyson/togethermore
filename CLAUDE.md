@@ -15,7 +15,7 @@ Current goal: sign up the **first 1,000 families** (the "Founding 1,000" waitlis
 
 | Folder | What it is | Stack | Railway service |
 | --- | --- | --- | --- |
-| `/` (repo root, files in `public/`) | **Marketing + waitlist site**: a static landing page selling the Founding 1,000, with a waitlist form | Static HTML/CSS/JS (no build step) served by a small Express server (`start.mjs` + `server/`) that saves signups to Postgres | Root Directory `/` |
+| `/` (repo root, files in `public/`) | **Marketing + waitlist site**: a copy of the original www.togethermore.ai site, with a waitlist form | Static HTML/CSS/JS (no build step) served by a small Express server (`start.mjs` + `server/`) | Root Directory `/` |
 | `app/` | **Clone demo**: record a video, then have a live video call with the AI version | Node 20+, Express 5, ES modules; browser bundle built with esbuild | Root Directory `/app` |
 
 Both deploy from the **`main`** branch of GitHub `ntyson/togethermore`, as two services in the Railway project
@@ -29,30 +29,31 @@ integration. There is no Railway CLI or token in our dev sessions, so deploys on
   Without Clerk keys the demo falls back to the old shared browser password (`DEMO_PASSWORD`). With neither, there's no
   sign-in at all; that's for local development only.
 - Site: the Railway service for the repo root ("front", at front.entersky.org). Check its custom domain in Railway →
-  Settings → Networking. The site has **no payments, sign-in or admin** (removed Dec 17, 2026, user: "strip the EPD, any
-  clerk, etc. This should just be a static landing page"). The old Easy Pay Direct checkout, Clerk accounts, `/welcome` and
-  `/admin` are in git history (last in commit 61022ac).
+  Settings → Networking. **Since Dec 19, 2026, `public/` is the original www.togethermore.ai site, copied as is** (user:
+  "Pull down the entire togethermore.ai website and replace ours with the current"; asked which, they chose the old www
+  site as is). Before that the repo had its own founding-member landing page (last in commit 8c47f7b), and before Dec 17 a
+  paid beta with Easy Pay Direct, Clerk accounts, `/welcome` and `/admin` (last in commit 61022ac).
 
 ## Folder map
 
 ```
 /                         marketing site (see README.md)
 ├── package.json          dependencies (express, serve-handler, pg); no build step
-├── start.mjs             site server (Express): POST /api/waitlist, GET /api/waitlist/count, then static files from public/
+├── start.mjs             site server (Express): static files from public/, plus POST /api/waitlist and GET /api/waitlist/count
+│                         (unused by the current page; kept so the form can save to Postgres later)
 ├── railway.json          start command + health check "/"
 ├── server/
 │   ├── db.mjs            Postgres pool (same DATABASE_URL as the demo); the site's only table is `waitlist`
-│   └── waitlist.mjs      checks signups, saves them to `waitlist`, forwards to the old waitlist API; live signup count
-├── public/
-│   ├── index.html        landing page: hero (tagline + live signup count), the problem (sourced figures), the answer,
-│   │                     how it works, trust, Founding 1,000, FAQ, CTA. Prices are written into this file
-│   ├── terms.html, privacy.html   legal text (copied word for word from the original site; don't rewrite)
-│   ├── css/styles.css
-│   ├── js/config.js      ← editable settings: waitlist endpoint, founding counter, when the live count shows
-│   │                     (showCountFrom, countBaseline), share text
-│   ├── js/main.js        nav, reveals, live count from /api/waitlist/count, modal helper, share links, analytics events
-│   ├── js/waitlist.js    two-step form (who it's for, then you) → POST /api/waitlist; founding or waitlist wording by button
-│   └── images/, videos/, serve.json (no directory listings, headers)
+│   └── waitlist.mjs      checks signups, saves them to `waitlist`, forwards to the old waitlist API; signup count
+├── public/               ← the original www.togethermore.ai site, as is (only the Cloudflare-hidden emails restored)
+│   ├── index.html        hero (tagline, demo video, three stats), features, onboarding, footer; demo and waitlist popups
+│   ├── terms.html, privacy.html   legal text (don't rewrite)
+│   ├── scss/main.css     all styles (compiled CSS)
+│   ├── js/main.js        hero video, features list, demo popup
+│   ├── js/animations.js  GSAP + ScrollTrigger animations (GSAP loaded from cdn.jsdelivr.net)
+│   ├── waitlist/waitlist.js   waitlist popup → POST straight to the old waitlist API (with its `dementia` field)
+│   ├── images/, videos/ (hero-demo.mp4 16.6 MB, two GIF loops), site.webmanifest
+│   └── serve.json        ours: no directory listings, caching and security headers
 └── app/                  clone demo (see app/README.md for full detail)
     ├── server.js         Express: API, video upload, face sessions, streaming turns (NDJSON)
     ├── railway.json      build bundle → start; health check /healthz
@@ -132,7 +133,7 @@ integration. There is no Railway CLI or token in our dev sessions, so deploys on
 | Service | Variables |
 | --- | --- |
 | Demo (`/app`) | `ANTHROPIC_API_KEY`, `ELEVENLABS_API_KEY`, `ANAM_API_KEY`, `TAVUS_API_KEY`, `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `ADMIN_EMAILS`, `DATABASE_URL=${{Postgres.DATABASE_URL}}` (optional: `DATA_DIR=/data`, `MAX_AI_VERSIONS_PER_USER`, `DEMO_PASSWORD` (used only without Clerk), `SIMLI_API_KEY`, `PUBLIC_URL`, `CLAUDE_MODEL`, `CLAUDE_FAST` (`off` to stop Claude fast mode), `ANAM_AVATAR_MODEL`, `ANTHROPIC_ADMIN_KEY` (an Admin API key, only so /admin → Spending can show the real Anthropic bill)) |
-| Site (`/`) | `DATABASE_URL=${{Postgres.DATABASE_URL}}` (the same database as the demo) (optional: `WAITLIST_FORWARD_URL`, `off` to stop forwarding to the old waitlist API). Leftover `CLERK_*`, `ADMIN_EMAILS`, `APP_URL` and `EPD_*` variables on the site service are unused and can be deleted |
+| Site (`/`) | `DATABASE_URL=${{Postgres.DATABASE_URL}}` (the same database as the demo; only used by the currently unused `/api/waitlist`) (optional: `WAITLIST_FORWARD_URL`, `off` to stop that endpoint forwarding to the old waitlist API). Leftover `CLERK_*`, `ADMIN_EMAILS`, `APP_URL` and `EPD_*` variables on the site service are unused and can be deleted |
 
 **Data lives in Postgres** (one Postgres service in the Railway project, shared: the site writes the `waitlist` table
 (the old paid beta's `beta_members` table and `settings` key `site` are left in place, unused), the demo the tables below; both get `DATABASE_URL` as a reference variable). Tables: `clones`, `people` (JSON documents in a `data` column, plus `owner_id` etc. for queries), `photos`,
@@ -153,9 +154,9 @@ when it stops the old container on each deploy. Through npm, that showed up as a
 | Anam | Quick face (audio passthrough) | https://anam.ai/docs (index: `/docs/llms.txt`) |
 | Tavus | HD face (echo mode) | https://docs.tavus.io (index: `/llms.txt`, API: `/openapi.yaml`) |
 | Simli | Legacy face | https://docs.simli.com |
-| Postgres (Railway) | Site sign-ups (`waitlist`) | See README.md → Waitlist database |
+| Postgres (Railway) | Site sign-ups (`waitlist`) from the earlier landing page (Dec 16–19); the current page doesn't write it | README.md → The waitlist form |
 | Clerk | Sign-in on the demo | https://clerk.com/docs |
-| Old waitlist API | Every sign-up is also forwarded to it, server-side | `POST https://api.iankoncevich.com/api/waitlist/submit-lead.php` (see README.md) |
+| Old waitlist API | Where the site's waitlist form sends sign-ups (straight from the browser) | `POST https://api.iankoncevich.com/api/waitlist/submit-lead.php` (see README.md) |
 
 ## Working rules
 
@@ -174,49 +175,40 @@ when it stops the old container on each deploy. Through npm, that showed up as a
   API). Then mint RS256 session tokens whose header includes `cat: "cl_B7d4PD111AAA"`. The Clerk UI itself can't load in
   dev sessions, because Clerk's hosts aren't on the network allowlist.
 - Keep `public/terms.html` and `public/privacy.html` text as-is unless the user supplies new legal text.
-- **Public wording (marketing site and anything families see): never mention dementia, memory loss or any health condition,
-  and make no medical or health claims** (no tracking, cognitive trends, care teams or "slows decline"). This is so TogetherMore
-  isn't treated as a medical device. Position it as **companionship that never replaces family**, and keep the page simple.
-  The core message (user, Dec 2026): it **comforts and engages your loved one so their mind stays active**, and keeps you
-  **connected in real time**. Say it in that everyday, general-wellness language. Don't publish "therapeutic", "treatment",
-  "monitoring" or anything tied to a condition until the user has legal sign-off (they described it as a therapeutic tool).
-  Social proof must be real: the live signup count, sourced statistics, real quotes. Never invent testimonials or numbers.
-  **Founding members pay** (their first month; for now by a payment link we email, the page says so): never write "no credit
-  card" or "free to join" on the page. Every button leads with "Become a founding member" and the regular price struck
-  through; "or join the waitlist" is the quiet second option. The strikethrough needs the regular price to be a real price
-  they charge.
-  The hook (user, Dec 17): **founding members get into the beta first** (we're letting families in over the next 30 days)
-  and get **3 months free**; their membership starts the day they pay.
-  The form asks "How much help do they need day to day?" (stored as `help`). Only the server-side forward to the old waitlist
-  API turns that into its required `dementia` field (see README.md); keep that word out of the browser code.
+- **The marketing site's text is the original www.togethermore.ai text, as is** (user's choice, Dec 19, 2026, after being
+  told it mentions dementia and makes health claims, e.g. "captures cognitive trends, and shares them with your care team",
+  which can make TogetherMore look like a medical device). Don't reword it unless the user asks.
+- **Wording rules for anything new we write for families** (user, Dec 2026, unless they say otherwise): never mention
+  dementia, memory loss or any health condition, and make no medical or health claims (no tracking, cognitive trends, care
+  teams or "slows decline"). Position it as **companionship that never replaces family**, and keep it simple. The core
+  message: it **comforts and engages your loved one so their mind stays active**, and keeps you **connected in real time**.
+  Don't publish "therapeutic", "treatment" or "monitoring" until the user has legal sign-off. Social proof must be real:
+  live counts, sourced statistics, real quotes. Never invent testimonials or numbers. Never write "no credit card" or "free
+  to join" (founding members pay their first month).
 - Product decisions on record: if the loved one sincerely asks, the AI version says it's an AI. It gives no medical advice.
   It never corrects or quizzes the loved one. All of this is in `app/lib/persona.js`.
 
 ## Status / open items (update this as things change)
 
 - The marketing site is live on Railway from `main`.
-- **The site is a static landing page** (user, Dec 17: "strip the EPD, any clerk, etc. This should just be a static landing
-  page"). Kept: the waitlist form saving to Postgres and forwarding to the old waitlist API, and the live signup count
-  (`GET /api/waitlist/count`), so leads aren't lost and the `dementia` field stays server-side. **Prices are plain text in
-  `public/index.html`** (README.md → Prices), using the last /admin values: ~~$1,999/mo~~ **$499/mo for your first 12
-  months + 3 months free**, "You save $23,997 over your first 15 months", and the terms "Founding member price: $499 a month
-  for your first 12 months, plus 3 months free. Then it's $1,999 a month. You pay your first month ($499) when you join, and
-  your membership starts that day. Your 3 free months come next, so your next payment is 4 months later. Cancel any time."
-  The live count shows from 200 signups (`showCountFrom` in `public/js/config.js`). Founding-member buttons (`source` hero,
-  nav, founding, final, sticky) end with "We'll email you a secure link to pay your first month": **the user sends those
-  links**; waitlist links have `source` ending `-waitlist`. Open questions for the user: is the regular price $999 (what they
-  first said) or $1,999 (what /admin had)? Does "first 12 months" mean 12 paid months (15 calendar months with the free
-  ones, the current wording) or 12 calendar months?
+- **The site is the original www.togethermore.ai site, as is** (Dec 19, 2026). Its waitlist form posts straight from the
+  browser to the old waitlist API, so **new signups aren't saved to our Postgres**; `/api/waitlist` (save + forward) and
+  `/api/waitlist/count` are still in `start.mjs`, unused. Offered to the user: point the form at our database. Signups made
+  on the earlier founding-member page (Dec 16–19; some were promised an emailed payment link if they used a founding-member
+  button, `source` not ending `-waitlist`) are in the `waitlist` table. The founding offer, $499 pricing and the questions
+  about it ($999 vs $1,999; 12 paid vs calendar months) are off the page for now; that page is in commit 8c47f7b.
+- **Domains:** togethermore.ai (no www) is a separate app (Next.js-style 404s) that served a copy of our earlier landing
+  page under `/landing/` as of Dec 19; www.togethermore.ai is behind Cloudflare and served the original site copied here.
+  Neither is this repo's Railway service ("front", front.entersky.org). Nothing here changes what those domains show.
 - **Clerk (demo only now).** The Clerk production instance's primary domain is `entersky.org`, with `app.` (the demo) and
   `front.` (the site, no longer using it) as allowed subdomains. A production publishable key decodes to its Clerk server
   (`pk_live_` + base64 of `clerk.<domain>$`). The key was changed on Dec 16 to point at `clerk.entersky.org`: check the demo
   service has the new key.
 - Gradient text (`background-clip: text`) only paints inside its box: italic accents need the padding + negative margin in
   `h1 em, h2 em`, or their tails and slant get clipped.
-- **Signups are saved to Postgres when the site service has `DATABASE_URL`** (README.md → Waitlist database). Without it,
-  signups only go to the old waitlist API. `/api/waitlist/count` returns a number (not `null`) when the database is connected.
-- `public/terms.html` and `public/privacy.html` still mention dementia. Waiting on new legal text from the user.
-- The old demo video (`hero-demo.mp4`) was removed from the site: its burned-in captions made medical claims. It's in git history.
+- `public/terms.html` and `public/privacy.html` mention dementia. Waiting on new legal text from the user.
+- The demo video (`hero-demo.mp4`) is back on the site with the original. An earlier copy was taken off the founding-member
+  page because its burned-in captions made medical claims.
 - The demo is live on Railway. Voice and Claude are confirmed working there.
 - **Clerk sign-in and the admin dashboard are built and tested with fakes, not yet with a real Clerk app.** The first
   real run should check: sign-up/sign-in on /sign-in, an admin email gets /admin, a normal user sees only their own
