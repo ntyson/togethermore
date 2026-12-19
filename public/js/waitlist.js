@@ -42,7 +42,7 @@
   var openedAt = 0;
   var inFlight = false;
   var source = "direct";
-  var intent = "founding"; // "waitlist" when opened from an "or join the waitlist" link
+  var intent = "founding"; // "waitlist" when opened from a "Join the beta" button
   var currentStep = 1;
   var track = window.tmTrack || function () {};
   var ctaSource = window.tmCtaSource || function () { return "direct"; };
@@ -286,7 +286,7 @@
         savePrior(data.email);
         successEmails.forEach(function (el) { el.textContent = data.email; });
         var you = firstName(data.name);
-        var title = intent === "founding" ? "Thank you" : "You're on the list";
+        var title = intent === "founding" ? "Thank you" : "You're signed up for the beta";
         if (successTitle) successTitle.textContent = you ? title + ", " + you + "." : title + ".";
         body.hidden = true;
         success.hidden = false;

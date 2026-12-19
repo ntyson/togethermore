@@ -86,7 +86,8 @@ showed up as a "Deployment crashed" every time.
   Social proof must be real: the live signup count, sourced statistics, real quotes. Never invent testimonials or numbers.
   **Founding members pay** (their first month; for now by a payment link we email, the page says so): never write "no credit
   card" or "free to join" on the page. Every button leads with "Become a founding member" and the regular price struck
-  through; "or join the waitlist" is the quiet second option. The strikethrough needs the regular price to be a real price
+  through; a "Join the beta" ghost button (user, Dec 19: "replace waitlist with beta buttons") is the second option. It still
+  opens the same form with `data-intent="waitlist"`, and its `source` still ends `-waitlist`. The strikethrough needs the regular price to be a real price
   they charge.
   The hook (user, Dec 17): **founding members get into the beta first** (we're letting families in over the next 30 days)
   and get **3 months free**; their membership starts the day they pay.

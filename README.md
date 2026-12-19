@@ -46,7 +46,7 @@ paid beta aren't used any more and can be deleted (the demo service still needs 
 
 | Path | What it is |
 | --- | --- |
-| `public/index.html` | The landing page: hero ("Be there for them / Even when you can't" + live signup count), the problem (with sourced figures), the answer (comfort, a more active mind, real-time connection), how it works, trust, Founding 1,000, FAQ (with FAQPage structured data), final call to action. Every button leads with the founding-member offer (regular price struck through, founding price), with "or join the waitlist" under it. **Prices are written in this file** (see [Prices](#prices)) |
+| `public/index.html` | The landing page: hero ("Be there for them / Even when you can't" + live signup count), the problem (with sourced figures), the answer (comfort, a more active mind, real-time connection), how it works, trust, Founding 1,000, FAQ (with FAQPage structured data), final call to action. Every button leads with the founding-member offer (regular price struck through, founding price), with a "Join the beta" button under it (the non-paying signup; internally still `data-intent="waitlist"`). **Prices are written in this file** (see [Prices](#prices)) |
 | `public/terms.html`, `public/privacy.html` | Legal pages (text copied word for word from the current site) |
 | `public/css/styles.css` | All styles |
 | `public/js/config.js` | **Settings you can edit**: where the form posts, the founding counter, when the live count shows, share text and email subject |

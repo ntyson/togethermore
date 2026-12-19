@@ -26,7 +26,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Urbanist:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="preload" as="image" href="images/hero-bg.webp" type="image/webp">
-  <link rel="stylesheet" href="css/styles.css?v=16">
+  <link rel="stylesheet" href="css/styles.css?v=17">
 
   <script type="application/ld+json">
   {
@@ -50,7 +50,7 @@
           { "@type": "Question", "name": "Will they know it's AI?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. If they ask, it tells them honestly and kindly that it's an AI version, made by you so the two of you can chat any time." } },
           { "@type": "Question", "name": "What do they need?", "acceptedAnswer": { "@type": "Answer", "text": "A tablet, phone or computer with a camera and an internet connection. Once a chat starts, they just talk." } },
           { "@type": "Question", "name": "When can we start?", "acceptedAnswer": { "@type": "Answer", "text": "The beta opens soon, and founding members get in first. We'll email you as soon as you're in." } },
-          { "@type": "Question", "name": "What does it cost?", "acceptedAnswer": { "@type": "Answer", "text": "Founding members pay our founding price for their first 12 months, with free months on top. They pay their first month when they join. Not ready yet? Join the waitlist and decide later." } },
+          { "@type": "Question", "name": "What does it cost?", "acceptedAnswer": { "@type": "Answer", "text": "Founding members pay our founding price for their first 12 months, with free months on top. They pay their first month when they join. Not ready yet? Join the beta and decide later." } },
           { "@type": "Question", "name": "Is my information safe?", "acceptedAnswer": { "@type": "Answer", "text": "We never sell your information or share it for advertising. Ask us to delete it any time at hello@togethermore.ai." } }
         ]
       }
@@ -103,10 +103,11 @@
             <span class="price-line__term">for your first 12 months</span>
             <span class="price-line__free">+ 3 months free</span>
           </p>
-          <p class="cta-alt">
-            or <a class="link-btn" href="#waitlist" data-waitlist-open data-cta="hero-waitlist" data-intent="waitlist">join the waitlist</a> and decide later
-          </p>
-          <p class="hero__proof" data-proof hidden>Join <strong data-proof-count></strong> families already on the waitlist</p>
+          <div class="cta-beta">
+            <a class="btn btn--ghost" href="#waitlist" data-waitlist-open data-cta="hero-waitlist" data-intent="waitlist">Join the beta</a>
+            <span class="cta-beta__note">Not ready to be a founding member? Join the beta and decide later.</span>
+          </div>
+          <p class="hero__proof" data-proof hidden>Join <strong data-proof-count></strong> families already signed up</p>
           <ul class="assurances">
             <li>First in line for the beta</li>
             <li>Personal help with setup</li>
@@ -312,9 +313,10 @@
             Become a founding member
             <span class="btn__arrow" aria-hidden="true">→</span>
           </a>
-          <p class="cta-alt">
-            Not ready? <a class="link-btn" href="#waitlist" data-waitlist-open data-cta="founding-waitlist" data-intent="waitlist">Join the waitlist</a> instead.
-          </p>
+          <div class="cta-beta">
+            <a class="btn btn--ghost" href="#waitlist" data-waitlist-open data-cta="founding-waitlist" data-intent="waitlist">Join the beta</a>
+            <span class="cta-beta__note">Not ready? Join the beta and decide later.</span>
+          </div>
           <p class="founding__terms">
             Founding member price: $599 a month for your first 12 months, plus 3 months free. Then it's $1,999 a month. You pay your first month ($599) when you join, and your membership starts that day. Your 3 free months come next, so your next payment is 4 months later. Cancel any time.
           </p>
@@ -355,7 +357,7 @@
           </details>
           <details>
             <summary>What does it cost?</summary>
-            <p>Founding member price: $599 a month for your first 12 months, plus 3 months free. Then it's $1,999 a month. You pay your first month ($599) when you join, and your membership starts that day. Your 3 free months come next, so your next payment is 4 months later. Cancel any time. Not ready yet? Join the waitlist and decide later.</p>
+            <p>Founding member price: $599 a month for your first 12 months, plus 3 months free. Then it's $1,999 a month. You pay your first month ($599) when you join, and your membership starts that day. Your 3 free months come next, so your next payment is 4 months later. Cancel any time. Not ready yet? Join the beta and decide later.</p>
           </details>
           <details>
             <summary>Is my information safe?</summary>
@@ -380,9 +382,10 @@
           <span class="price-line__term">for your first 12 months</span>
           <span class="price-line__free">+ 3 months free</span>
         </p>
-        <p class="cta-alt">
-          or <a class="link-btn" href="#waitlist" data-waitlist-open data-cta="final-waitlist" data-intent="waitlist">join the waitlist</a>
-        </p>
+        <div class="cta-beta">
+          <a class="btn btn--ghost" href="#waitlist" data-waitlist-open data-cta="final-waitlist" data-intent="waitlist">Join the beta</a>
+          <span class="cta-beta__note">Not ready? Join the beta and decide later.</span>
+        </div>
         <p class="final__share">
           Know a family who'd love this?
           <button class="link-btn" type="button" data-share>Share TogetherMore</button>
@@ -420,7 +423,7 @@
 
       <div data-waitlist-body>
         <div class="modal__top">
-          <p class="eyebrow"><span class="only-waitlist-intent">First 1,000 families</span><span class="only-founding-intent">Founding member</span></p>
+          <p class="eyebrow"><span class="only-waitlist-intent">Join the beta</span><span class="only-founding-intent">Founding member</span></p>
           <p class="stepper" data-stepper>Step <span data-step-num>1</span> of 2</p>
         </div>
         <div class="progress" aria-hidden="true"><span data-progress></span></div>
@@ -472,7 +475,7 @@
           <!-- Step 2: you -->
           <div class="form__step" data-step="2" hidden>
             <h2 class="modal__title" data-step2-title tabindex="-1">Where should we send <span data-care-name>their</span> invite?</h2>
-            <p class="modal__sub only-waitlist-intent">We'll email you as soon as your spot opens.</p>
+            <p class="modal__sub only-waitlist-intent">We'll email you as soon as your beta spot opens.</p>
             <p class="modal__sub only-founding-intent">We'll email you a secure link to pay your first month. Founding members get in first, with 3 months free.</p>
 
             <div class="form__row">
@@ -489,7 +492,7 @@
             </div>
 
             <button class="btn btn--brand btn--lg btn--block" type="submit">
-              <span class="btn__label"><span class="only-waitlist-intent">Join the waitlist</span><span class="only-founding-intent">Claim my founding spot</span></span>
+              <span class="btn__label"><span class="only-waitlist-intent">Join the beta</span><span class="only-founding-intent">Claim my founding spot</span></span>
               <span class="spinner" aria-hidden="true"></span>
             </button>
             <p class="form__submit-error" data-waitlist-submit-error role="alert"></p>
@@ -507,7 +510,7 @@
       <div class="success" data-waitlist-success hidden>
         <div class="success__badge" aria-hidden="true">♥</div>
         <h2 class="modal__title" tabindex="-1" data-success-title>You're on the list.</h2>
-        <p class="modal__sub only-waitlist-intent">We'll be in touch at <strong data-waitlist-success-email></strong> as soon as your spot opens.</p>
+        <p class="modal__sub only-waitlist-intent">We'll be in touch at <strong data-waitlist-success-email></strong> as soon as your beta spot opens.</p>
         <p class="modal__sub only-founding-intent">Your founding spot is saved for <strong data-waitlist-success-email></strong>.</p>
         <div class="offer only-founding-intent" data-offer>
           <h3>Get in first, with 3 months free</h3>
@@ -540,6 +543,6 @@
 
   <script src="js/config.js?v=7"></script>
   <script src="js/main.js?v=8" defer></script>
-  <script src="js/waitlist.js?v=9" defer></script>
+  <script src="js/waitlist.js?v=10" defer></script>
 </body>
 </html>
