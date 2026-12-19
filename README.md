@@ -8,7 +8,8 @@ The marketing and waitlist site for [togethermore.ai](https://togethermore.ai).
 **`public/` is a copy of the original site at www.togethermore.ai**, taken on Dec 19, 2026 and kept exactly as it was there
 (text, design, code, images and videos). The only change: Cloudflare had hidden the contact email addresses behind its
 "email protection" script, which only works on Cloudflare, so they're plain `mailto:` links again. The founding-member
-landing page this repo had before is in git history (last in commit `8c47f7b`).
+landing page this repo had before (with the founding member beta offer and the "Request more info" live chat) is in git
+history (last in commit `15d2c71`).
 
 The page is plain static HTML/CSS/JS with no build step. A small Express server (`start.mjs`) serves it.
 
@@ -46,9 +47,10 @@ From then on, every push to that branch redeploys.
 | `public/images/`, `public/videos/` | Images, the demo video (`hero-demo.mp4`, 16.6 MB) and two GIF loops |
 | `public/site.webmanifest` | App name and icons |
 | `public/serve.json` | Ours, not from the original: no directory listings, caching and security headers |
-| `start.mjs` | The server: static files from `public/`, plus `/api/waitlist` and `/api/waitlist/count` (not used by this page, see below) |
+| `start.mjs` | The server: static files from `public/`, plus `/api/waitlist`, `/api/waitlist/count` and `/api/chat...` (not used by this page, see below) and the `/admin` chat inbox |
 | `server/db.mjs`, `server/waitlist.mjs` | Postgres and the waitlist endpoint behind `/api/waitlist` |
-| `package.json`, `railway.json` | Dependencies (express, pg, serve-handler) and Railway deploy config |
+| `server/chat.mjs`, `server/chat-ai.mjs`, `server/admin.html` | The live chat from the earlier page: visitor API, AI assistant, and the `/admin` inbox |
+| `package.json`, `railway.json` | Dependencies (express, pg, serve-handler, @anthropic-ai/sdk) and Railway deploy config |
 
 ## The waitlist form
 
@@ -69,9 +71,30 @@ the form can be pointed at our database later. They expect a `help` field instea
 Signups from Dec 16–19, made through the earlier founding-member page, are in the `waitlist` table (`SELECT * FROM waitlist
 ORDER BY created_at DESC;` in Railway's Postgres data view).
 
-The site's only Railway variable is `DATABASE_URL` (`${{Postgres.DATABASE_URL}}`), and nothing on the page needs it now.
-Leftover `CLERK_*`, `ADMIN_EMAILS`, `APP_URL` and `EPD_*` variables on the site service from the old paid beta aren't used
-and can be deleted (the demo service still needs its own Clerk and admin variables).
+The site's Railway variables are `DATABASE_URL` (`${{Postgres.DATABASE_URL}}`), `ANTHROPIC_API_KEY` and `ADMIN_PASSWORD`
+(the chat, below; optional `CHAT_MODEL`, `WAITLIST_FORWARD_URL`). Nothing on the page itself needs them now. Leftover
+`CLERK_*`, `ADMIN_EMAILS`, `APP_URL` and `EPD_*` variables on the site service from the old paid beta aren't used and can be
+deleted.
+
+## The live chat (not on this page)
+
+The earlier page had "Request more info" buttons that opened a live chat: Claude answered first (`server/chat-ai.mjs`,
+from facts written into that file), and the team could take over. This page has no chat buttons, but the server side still
+runs:
+
+- **The inbox is `/admin`** (any username, the password in `ADMIN_PASSWORD`; without that variable it's closed). It still
+  lists the chats from before: open one to read it, reply (that takes the chat over), hand back to AI, or mark it handled.
+- Every chat is saved in `chats` (name, email, topic, button, UTM tags, mode, `needs_human`) and `chat_messages` (every
+  message, with role `visitor`, `ai`, `agent` or `system`).
+- To put the chat back on a page, its browser code (`public/js/chat.js`, plus the markup and styles in `index.html` and
+  `css/styles.css`) is in commit `15d2c71`. Update the facts in `server/chat-ai.mjs` to match whatever page it's on.
+
+```sql
+-- chats waiting for a person
+SELECT id, created_at, name, email, topic FROM chats WHERE needs_human ORDER BY updated_at DESC;
+-- one whole conversation
+SELECT created_at, role, body FROM chat_messages WHERE chat_id = 123 ORDER BY id;
+```
 
 ## Wording
 
