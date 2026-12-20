@@ -1,16 +1,21 @@
 {
   "name": "TogetherMore",
   "short_name": "TogetherMore",
-  "description": "Be there for them, even when you can't. A companion with your face, your voice and your family's stories.",
+  "description": "An AI version of you keeps loved ones with dementia engaged, captures cognitive trends, and shares them with your care team.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#0e0c14",
-  "theme_color": "#0e0c14",
+  "background_color": "#0a0a0a",
+  "theme_color": "#0a0a0a",
   "icons": [
     {
-      "src": "images/favicons/favicon-180x180.png",
-      "sizes": "180x180",
+      "src": "images/favicons/favicon-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "images/favicons/favicon-512x512.png",
+      "sizes": "512x512",
       "type": "image/png"
     },
     {
